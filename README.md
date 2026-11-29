@@ -11,7 +11,7 @@
 | Product | What it is | Status |
 |---|---|---|
 | **[CVEwatch WEB](#cvewatch-web)** | Live dashboard for the CVE and KEV situation in German: new vulnerabilities of the last 10 days, actively exploited flaws, the assessment of the German BSI and the CVE Program record (MITRE). No account, no telemetry. | Open Access · [cvewatch.de](https://cvewatch.de) |
-| **[CVEwatch SCAN](#cvewatch-scan)** | One PowerShell script that checks a Windows device against the CISA KEV catalog, validates hits against NVD version ranges and assesses the security posture. This repository. | Open Source · Apache 2.0 |
+| **[CVEwatch SCAN](#cvewatch-scan)** | One PowerShell script that checks a Windows device against the CISA KEV catalog, validates hits against NVD version ranges and assesses the security posture. This repository. | Open Source · Custom License |
 | **[LUMO](#lumo)** | The CVEwatch AI. Runs locally on its own VM and translates CVE descriptions and remediation into German. | Phase 1 live |
 | **[Enterprise](#enterprise-edition)** | Custom integration: fleet analytics, central dashboard, network discovery – fine-tuned for your environment in 2–4 weeks. | On request |
 
