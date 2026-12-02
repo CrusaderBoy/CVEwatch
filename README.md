@@ -11,7 +11,7 @@
 | Product | What it is | Status |
 |---|---|---|
 | **[CVEwatch WEB](#cvewatch-web)** | Live dashboard for the CVE and KEV situation in German: new vulnerabilities of the last 10 days, actively exploited flaws, the assessment of the German BSI and the CVE Program record (MITRE). No account, no telemetry. | Open Access · [cvewatch.de](https://cvewatch.de) |
-| **[CVEwatch SCAN](#cvewatch-scan)** | One PowerShell script that checks a Windows device against the CISA KEV catalog, validates hits against NVD version ranges and assesses the security posture. This repository. | Open Source · Custom License |
+| **[CVEwatch SCAN](#cvewatch-scan)** | One PowerShell script that checks a Windows device against the CISA KEV catalog, validates hits against NVD version ranges and assesses the security posture. This repository. | Source available · Community License |
 | **[LUMO](#lumo)** | The CVEwatch AI. Runs locally on its own VM and translates CVE descriptions and remediation into German. | Phase 1 live |
 | **[Enterprise](#enterprise-edition)** | Custom integration: fleet analytics, central dashboard, network discovery – fine-tuned for your environment in 2–4 weeks. | On request |
 
@@ -70,9 +70,11 @@ CVEwatch SCAN helps identify security risks on Windows systems by combining:
 - Security posture analysis
 - CISA KEV intelligence (actively exploited vulnerabilities)
 - NVD version validation, including the Windows build itself
-- Executive security reporting
+- Ready-to-run fix commands (winget) for every open hit
+- Optional: BSI CERT-Bund advisories and German texts for every hit
+- Executive security reporting, including a comparison with the previous scan
 
-The Community Edition is completely free and open source.
+The Community Edition is free for private and internal use, and its source code is fully public (Community License, see [License](#license)).
 
 ---
 
@@ -167,9 +169,34 @@ Results are categorized as:
 - **Probably patched** – the installed version is outside all listed vulnerable ranges
 - **Unclear** – the NVD data does not allow a reliable statement (the reason is shown)
 
+The NVD data for all KEV CVEs is fetched as one bulk download (the same for every device, so it does not reveal which software is installed); every following run only loads the changes since the last one.
+
 ### Windows Build Check
 
 KEV entries for Windows itself (Windows, Win32k, SMB, …) have no program name to match. CVEwatch compares your exact Windows build (e.g. `10.0.26100.xxxx`) with the build numbers in which the NVD lists the fix, per Windows release.
+
+---
+
+## How to Fix
+
+Every product card starts with **What to do**:
+
+- a ready-to-run `winget upgrade --id … --exact` command with a copy button (plus the available version, if winget reports it)
+- one line with all winget commands for all open hits at once
+- the right way where winget does not fit: Office (File › Account › Update Options), Edge and Chrome (built-in updater), Windows (Windows Update)
+
+If the winget ID is truncated or cannot be matched unambiguously, no command is shown – better no command than a wrong one.
+
+---
+
+## BSI CERT-Bund Advisories and German Texts (opt-in)
+
+With `-Bsi` (GUI: "+ BSI advisories + German texts") every KEV hit additionally shows:
+
+- the matching advisories of the German **BSI CERT-Bund** (WID) with title, BSI risk rating, summary and a link to the official WID portal
+- the CISA texts (description, required action) in **German** – machine translation by LUMO; the English CISA original stays authoritative and is shown on hover
+
+**Why this runs via cvewatch.de:** the BSI publishes its advisories as individual CSAF documents without a "CVE → advisory" index. Without preparation, every scanner would have to download thousands of documents or ask the BSI per CVE – which would reveal the installed software. cvewatch.de therefore prepares the official data once and delivers the **same file to every device** (KEV CVEs only). No device data is transmitted; cvewatch.de only sees your IP address. That is why the feature is **off by default**. Advisories about other products that share the same CVE are listed last.
 
 ---
 
@@ -181,7 +208,8 @@ Every report starts with a management-focused overview:
 - Findings by severity (Critical, High, Medium, Info)
 - Top actions with estimated effort
 - What is fine
-- **Scope of this scan**: what could not be checked and why
+- What changed since the previous scan
+- **Scope of this scan**: what could not be checked and why (a run without administrator rights is marked *incomplete*)
 
 All rules are explicit and can be adjusted in the script. "Affected" is only reported when the NVD confirms the installed version.
 
@@ -191,13 +219,13 @@ All rules are explicit and can be adjusted in the script. "Affected" is only rep
 
 Each scan creates:
 
-- HTML report (English **and** German, switchable in the report, printable / PDF)
+- HTML report (English **and** German, switchable in the report, printable / PDF): one card per product with **one row per CVE** (name, result, CISA due date, CVSS, BSI rating) and details on click, grouped into *Affected*, *Unclear* and *Probably patched* (collapsed), with a filter bar (affected only, overdue only, ransomware)
 - CSV inventory
 - JSON findings
 - Host log
 - summary.json (management findings, machine-readable)
 
-Hits that are new since the previous scan of the same device are marked **NEW**.
+Hits that are new since the previous scan of the same device are marked **NEW**. The management summary also shows what has been **resolved, added or re-rated since the previous scan** (compared preferably with a scan run with the same administrator status).
 
 ---
 
@@ -240,7 +268,7 @@ Only the following sources are contacted:
 | Source | Purpose | Data sent |
 |--------|---------|-----------|
 | CISA (cisa.gov) | Download of the KEV catalog | none (plain download) |
-| NIST NVD (nvd.nist.gov) | CVE details for matched hits | CVE identifiers only |
+| NIST NVD (nvd.nist.gov) | NVD data for all KEV CVEs (bulk download, the same for every device) | none; only the few CVEs the NVD does not yet mark as KEV are requested by CVE identifier |
 
 As with any download, the server sees your IP address. With `-UseCache` both are taken from the local cache instead.
 
@@ -256,6 +284,7 @@ Disabled by default, each can be enabled individually:
 | `-Latency` | www.google.de / www.devicentra.de | Measure internet latency (ping) |
 | `-SpeedTest` | crusadersoft.com | Download speed test (10 MB, nothing is uploaded) |
 | `-External` | all of the above | Shorthand for all three |
+| `-Bsi` | cvewatch.de | BSI CERT-Bund advisories and German texts for the KEV hits (same file for every device, no device data; not part of `-External`, see above) |
 
 Privacy policy: https://crusadersoft.com/#datenschutz
 
@@ -265,7 +294,7 @@ Privacy policy: https://crusadersoft.com/#datenschutz
 
 - Windows 10, Windows 11 or Windows Server 2016 and newer
 - Windows PowerShell 5.1 (built into Windows) or PowerShell 7
-- Internet access to cisa.gov and nvd.nist.gov (or `-UseCache` for offline runs)
+- Internet access to cisa.gov and nvd.nist.gov (or `-UseCache` for offline runs); with `-Bsi` also cvewatch.de
 - Administrator rights are recommended. Without them the scan still works, but BitLocker status, Defender exclusions, SSD health and parts of the driver and service data are missing.
 - Optional: a free NVD API key (https://nvd.nist.gov/developers/request-an-api-key) makes the version check about ten times faster.
 
@@ -350,6 +379,8 @@ For rollouts and scheduled tasks use `-AllowNonAdmin` or `-RequireAdmin` and `-N
 | NVD Version Validation (incl. Windows build) | ✅ | ✅ |
 | HTML Reporting (EN/DE) | ✅ | ✅ |
 | Comparison with the previous scan (local) | ✅ | ✅ |
+| Fix commands (winget) | ✅ | ✅ |
+| BSI CERT-Bund advisories & German texts (opt-in) | ✅ | ✅ |
 | Fleet Analytics | ❌ | ✅ |
 | Central Dashboard | ❌ | ✅ |
 | Historical Tracking (fleet-wide) | ❌ | ✅ |
@@ -409,6 +440,7 @@ CVEwatch SCAN:
 
 - Known Exploited Vulnerabilities Catalog: Cybersecurity and Infrastructure Security Agency (CISA), https://www.cisa.gov/known-exploited-vulnerabilities-catalog
 - National Vulnerability Database: NIST, https://nvd.nist.gov
+- Optional (`-Bsi`): Warn- und Informationsdienst (WID): BSI CERT-Bund, https://wid.cert-bund.de – prepared by cvewatch.de; German KEV texts: machine translation by LUMO (cvewatch.de), the English CISA original is authoritative
 
 CVEwatch WEB additionally uses:
 
@@ -428,9 +460,9 @@ Found a vulnerability in CVEwatch itself? Please report it privately, see [SECUR
 
 # License
 
-Licensed under the Apache License 2.0.
+Licensed under the **AssetScanner Community License v1.0** (English and German text in [LICENSE.txt](LICENSE.txt)).
 
-See LICENSE for details.
+In short: free for private use and for internal use in companies, organizations and educational institutions; studying and modifying the code for your own use is allowed, as is passing on non-commercial copies. Selling it, offering it as a paid service (SaaS) or other commercial exploitation requires prior written permission. All commercial rights are reserved by Christian Christiansen / Crusadersoft.
 
 ---
 
