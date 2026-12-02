@@ -1,6 +1,6 @@
 ﻿<#
 ================================================================================
-  CVEwatch - Asset Scan + KEV Matcher  (Version 4.1)
+  CVEwatch - Asset Scan + KEV Matcher  (Version 4.2)
   ------------------------------------------------------------------------------
   ENGLISH SUMMARY
     Local, agentless vulnerability triage for a single Windows device:
@@ -13,6 +13,8 @@
     and the NVD data for all KEV CVEs (same download for every device, no device-specific data) are
     downloaded; only CVEs the NVD does not mark as KEV yet are requested individually by CVE identifier.
     Public IP, latency and speed test are opt-in (-PublicIP, -Latency, -SpeedTest, -External).
+    BSI CERT-Bund advisories are opt-in (-Bsi): the mapping CVE -> advisory is prepared on cvewatch.de from
+    the official BSI data (the BSI offers no such index) and is the same file for every device.
     Run:  powershell -ExecutionPolicy Bypass -File .\CVEwatchSCANme.ps1 -Gui
           powershell -ExecutionPolicy Bypass -File .\CVEwatchSCANme.ps1 -Lang de     (console, German)
     Language: -Lang en (default) or -Lang de; the window has a language button, the report a switch.
@@ -65,6 +67,11 @@
         -> -Latency   : Ping an www.google.de / www.devicentra.de
         -> -SpeedTest : 10-MB-Testdatei von crusadersoft.com (es wird nichts hochgeladen)
         -> -External  : Kurzform für alle drei
+        -> -Bsi       : BSI-CERT-Bund-Warnungen zu den KEV-Treffern. Das BSI veröffentlicht seine Warnungen als
+                        einzelne CSAF-Dokumente ohne Übersicht "CVE -> Warnung". Ohne Aufbereitung müsste jeder
+                        Scanner tausende Dokumente laden oder pro CVE beim BSI nachfragen (verrät die installierte
+                        Software). Deshalb bereitet cvewatch.de die offiziellen Daten auf und liefert allen dieselbe
+                        Datei (nur KEV-CVEs); keine Gerätedaten, cvewatch.de sieht nur die IP. Nicht Teil von -External.
       Der Report enthält personenbezogene Daten (Hostname, Benutzerkonten, IP/MAC): nur an
       Berechtigte weitergeben. Datenschutzerklärung: https://crusadersoft.com/#datenschutz
 
@@ -78,6 +85,27 @@
   Für Rollouts: -AllowNonAdmin = still weiterlaufen, -RequireAdmin = sofort Exit-Code 5.
   Als SYSTEM (Intune/SCCM): Ablage unter %ProgramData%\CVEwatch\assets, -NoOpen setzen. Aus einer
   32-Bit-PowerShell startet sich das Skript selbst in der 64-Bit-PowerShell neu (sonst fehlen 64-Bit-Programme).
+
+  Änderungen 4.2:
+    - Neues Design der Trefferkarten: eine Zeile pro CVE (Name, Ergebnis, CISA-Frist, CVSS, BSI), Details per Klick;
+      gruppiert nach Betroffen / Unklar / Vermutlich gepatcht (eingeklappt); oben je Karte "Was tun" mit Befehl bzw.
+      Update-Weg und der zusammengefassten CISA-Vorgabe; Filterleiste (betroffen, überfällig, Ransomware).
+    - GUI: BSI-Warnungen + deutsche Texte als Option unter dem KEV-Abgleich; Ablauf mit 12 Stufen (u. a. Tests nach
+      außen, BSI, Bewertung inkl. Windows-Build, Vergleich mit letztem Scan); abgewählte Stufen stehen als "(aus)" da.
+    - Deutsche KEV-Texte (Name, Beschreibung, Maßnahme) aus derselben cvewatch.de-Datei, englisches Original beim
+      Überfahren; BSI-Warnungen zusätzlich mit deutschem Titel (und Kurzfassung, falls geliefert) in der Beschreibung.
+    - BSI CERT-Bund: Zu jedem KEV-Treffer stehen die passenden Warnungen des Warn- und Informationsdienstes (WID)
+      mit BSI-Risiko und Link ins offizielle WID-Portal. Abgleich lokal über die CVE-Nummer; die Zuordnung
+      (nur KEV-CVEs, für jedes Gerät gleich) kommt von cvewatch.de. Opt-in (-Bsi / GUI-Haken), Quelle per -BsiUrl.
+    - "So beheben": Je offenem Treffer der passende winget-Befehl mit Kopierknopf (bzw. der richtige Update-Weg
+      für Office, Edge, Chrome und Windows), dazu alle Befehle gesammelt über den Trefferkarten.
+    - winget-Inventar: Spalten werden über die Kopfzeile geschnitten. Bisher landete die winget-ID als "Version"
+      im Inventar und rutschte bei langen Namen in den Namen; jetzt echte Version, ID in der Spalte Path.
+    - Vergleich mit dem letzten Scan: Die Management-Übersicht zeigt, was seit dem letzten Lauf erledigt, neu
+      oder in der Einstufung geändert ist (bevorzugt gegen einen Lauf mit gleichem Admin-Status, sonst mit
+      Warnhinweis). summary.json enthält dazu je Befund einen festen Schlüssel ("key") und den Block "delta".
+    - Ohne Administratorrechte: Secure Boot wird als "nicht prüfbar" ausgewiesen (verschwand bisher still),
+      die Ampel trägt den Zusatz "(unvollständig, ohne Administratorrechte)".
 
   Änderungen 4.1: (Beitrag: Ariazonaa, PR #1):
     - NVD-Sammelabruf: Die NVD-Daten zu allen KEV-CVEs werden gesammelt geholt (cves/2.0?hasKev, wenige Seiten),
@@ -116,6 +144,8 @@ param(
     [switch] $SpeedTest,       # OPT-IN: Download-Speedtest (10-MB-Testdatei von crusadersoft.com)
     [switch] $External,        # Kurzform: alle drei Tests nach außen aktivieren
     [switch] $UseCache,        # KEV UND NVD aus lokalem Cache nehmen statt frisch zu laden (schnell/offline)
+    [switch] $Bsi,             # OPT-IN: BSI-CERT-Bund-Warnungen zu den KEV-Treffern (Abruf der Zuordnung von cvewatch.de, für jedes Gerät gleich)
+    [string] $BsiUrl = 'https://cvewatch.de/api/certbund-kev.php',    # Quelle der BSI-Zuordnung CVE -> WID (nur KEV-CVEs); eigener Endpunkt im selben Format möglich
     [string] $NvdApiKey = '',  # optionaler NVD-API-Key -> höheres Rate-Limit
     [string] $StatusFile = '', # (intern) Fortschritt für die GUI in diese Datei schreiben
     [ValidateSet('en','de')]
@@ -143,7 +173,7 @@ if ([Environment]::Is64BitOperatingSystem -and -not [Environment]::Is64BitProces
 }
 
 $ProgressPreference     = 'SilentlyContinue'   # unterdrückt langsame Fortschrittsbalken
-$ScriptVersion          = '4.1'                 # EINZIGE Stelle für die Versionsnummer (Report-Fußzeile, summary.json)
+$ScriptVersion          = '4.2'                 # EINZIGE Stelle für die Versionsnummer (Report-Fußzeile, summary.json)
 
 # ---------------------------------------------------------------------------
 # SPRACHE / LANGUAGE
@@ -233,12 +263,16 @@ Mehr brauchst du am Anfang nicht. Alles Weitere unten sind Feineinstellungen, di
 '1. System + Hardware
 2. Sicherheits-Posture
 3. Netzwerk
-4. Software-Inventar
-5. KEV-Katalog laden
-6. KEV-Abgleich
-7. NVD-Versionsabgleich
-8. HTML-Report
-Der Fortschritt wird links live angezeigt; der Scan läuft als eigener Prozess, das Fenster bleibt bedienbar.'
+4. Tests nach außen (nur wenn aktiviert: öffentliche IP, Latenz, Speedtest)
+5. Software-Inventar
+6. KEV-Katalog laden
+7. BSI-Warnungen & deutsche Texte (nur wenn aktiviert)
+8. KEV-Abgleich
+9. NVD-Versionsabgleich
+10. Bewertung inkl. Windows-Build
+11. HTML-Report
+12. Vergleich mit dem letzten Scan dieses Geräts
+Stufen, die mit den gewählten Optionen nicht laufen, stehen grau mit "(aus)" da. Der Fortschritt wird links live angezeigt; der Scan läuft als eigener Prozess, das Fenster bleibt bedienbar.'
 
     AddSec 'Optionen und ihre Parameter' `
 '• KEV-Abgleich: aktiv ausgenutzte Lücken finden (Standard: an). Aus = nur Geräte-Inventar und Sicherheits-Posture, kein Schwachstellen-Abgleich. Kommandozeile: -NoKev
@@ -247,7 +281,7 @@ Der Fortschritt wird links live angezeigt; der Scan läuft als eigener Prozess, 
 • NVD API-Key (optional): kostenlos bei nvd.nist.gov. Hebt das Limit von 5 auf 50 Anfragen je 30 Sekunden - der Versionsabgleich wird deutlich schneller und zuverlässiger. Kommandozeile: -NvdApiKey oder die Umgebungsvariable CVEWATCH_NVD_API_KEY
 • NVD-Limit (Standard: an, 150 neue Abfragen pro Lauf): Greift nur noch für Einzelabfragen - also CVEs, die der Sammelabruf nicht abdeckt (z. B. ganz neu im KEV, von der NVD noch nicht markiert) oder wenn der Sammelabruf fehlschlägt. Begrenzt, wie viele CVEs ein Lauf einzeln neu bei der NVD abfragt; bereits gespeicherte zählen nicht. Reicht das Limit nicht, sagt der Report oben deutlich "Scan unvollständig", und du musst erneut scannen: Der zweite Lauf holt die fehlenden CVEs nach. Ohne Limit (Haken entfernen) wird alles in einem Lauf geprüft, ohne API-Key dauert das lange. Kommandozeile: -NvdMaxCves ZAHL oder -NoNvdLimit
 • Cache verwenden statt frisch laden (Standard: aus). Siehe "Aktualität & Cache". Kommandozeile: -UseCache
-• Verbindungen nach außen (alle standardmäßig AUS, einzeln schaltbar): Öffentliche IP ermitteln (-PublicIP), Internet-Latenz messen (-Latency), Download-Speedtest (-SpeedTest); alle drei zusammen: -External. Details unter "Datenschutz & Quellen".
+• Verbindungen nach außen (alle standardmäßig AUS, einzeln schaltbar): Öffentliche IP ermitteln (-PublicIP), Internet-Latenz messen (-Latency), Download-Speedtest (-SpeedTest); alle drei zusammen: -External. Außerdem: BSI-Warnungen zu Treffern (-Bsi, nicht Teil von -External; Erklärung unter -Bsi). Details unter "Datenschutz & Quellen".
 • Sprache: Der Knopf "Deutsch" / "English" oben schaltet das Fenster und die Konsolenausgabe des Scans um. Der HTML-Report enthält immer beide Sprachen und hat einen eigenen Umschalter. Kommandozeile: -Lang de oder -Lang en (Standard: en)'
 
     AddSec 'Aktualität & Cache' `
@@ -271,6 +305,7 @@ UMFANG UND AKTUALITÄT
 • -NoOsCheck: überspringt nur den Windows-Build-Abgleich (KEV-Einträge zu Windows selbst). Spart NVD-Abfragen.
 • -OsAllYears: prüft beim Build-Abgleich auch KEV-Einträge, die älter sind als dein Windows-Release (Standard: übersprungen, spart Abfragen; mehr NVD-Zeit).
 • -UseCache: KEV und NVD aus dem lokalen Zwischenspeicher statt frisch laden (schnell, auch offline).
+• -Bsi (Opt-in, Standard aus): zeigt zu jedem KEV-Treffer die passenden BSI-CERT-Bund-Warnungen (Titel, Risiko, Link ins offizielle WID-Portal) und lädt die KEV-Texte auf Deutsch (maschinelle Übersetzung, LUMO/cvewatch.de; englisches Original bleibt maßgeblich; aus derselben Datei). Warum über cvewatch.de: Das BSI veröffentlicht seine Warnungen als einzelne CSAF-Dokumente ohne Übersicht "CVE -> Warnung". Jeder Scanner müsste sonst tausende Dokumente laden oder pro CVE beim BSI nachfragen, und das würde verraten, welche Software installiert ist. cvewatch.de bereitet die offiziellen Daten einmal auf und liefert allen dieselbe Datei (nur KEV-CVEs). Es wird nichts vom Gerät übertragen; cvewatch.de sieht nur deine IP-Adresse. -BsiUrl ADRESSE: eigene Quelle im selben Format.
 • -NvdApiKey SCHLÜSSEL: nutzt einen NVD-API-Key (schneller). Sicherer ist die Umgebungsvariable CVEWATCH_NVD_API_KEY, weil Kommandozeilen-Argumente in der Prozessliste für andere sichtbar sind (die Oberfläche übergibt den Key deshalb ebenfalls per Umgebungsvariable).
 
 VERBINDUNGEN NACH AUSSEN (alle standardmäßig aus)
@@ -319,7 +354,7 @@ Farben: rot = betroffen/überfällig, orange = fällig bald/Ransomware, grün = 
 'Jeder Lauf erzeugt mehrere Dateien unter %USERPROFILE%\CVEwatch\assets\<Computername> (als SYSTEM, z. B. per Intune: %ProgramData%\CVEwatch\assets\<Computername>) - vier davon sind unten im Fenster per Knopf zu öffnen (immer der neueste, nur klickbar wenn vorhanden): Report (HTML, lesbar), Inventar (CSV), Treffer (JSON, maschinenlesbar), Log (Host-Zusammenfassung); dazu eine summary.json mit den Management-Befunden nach Schweregrad. Das Treffer-JSON enthält je CVE auch die Beschreibung, den CVSS-Wert, die betroffenen Versionsbereiche, den Fix-Hinweis und die Begründung des Verdikts - praktisch für eigene Auswertungen. Die Schalter für Automatisierung stehen unter "Kommandozeile & Parameter"; die Konsole blockiert nie auf eine Eingabe. Das Skript gibt eine CVEWATCH_SUMMARY-Zeile (inkl. admin=0/1) und einen Exit-Code aus: 0 = sauber, 2 = KEV-Treffer mit offener Version (nicht als gepatcht eingestuft), 3 = überfällige Frist, 4 = Version betroffen (5 = Administratorrechte fehlen bei -RequireAdmin). Ideal für einen geplanten Task, der nur meldet, wenn es brennt.'
 
     AddSec 'Datenschutz & Quellen' `
-'Alles läuft lokal; es werden keine Inventardaten übertragen. Standardmäßig gehen nur zwei Abrufe nach außen: der KEV-Katalog (CISA, cisa.gov) und die NVD-Daten zu allen KEV-CVEs (NIST NVD, nvd.nist.gov) - dieser Abruf ist für jedes Gerät gleich und verrät nicht, welche Software installiert ist; nur CVEs, die die NVD noch nicht als KEV führt, werden einzeln per CVE-Kennung abgefragt. CISA und NIST sehen deine IP-Adresse. Öffentliche IP, Latenzmessung und Speedtest sind Opt-in (Standard: aus): Die IP-Abfrage geht an api.ipify.org bzw. ifconfig.me, die Latenzmessung pingt www.google.de bzw. www.devicentra.de, der Speedtest lädt 10 MB von crusadersoft.com (es wird nichts hochgeladen); die jeweilige Gegenstelle sieht dabei deine IP-Adresse. Keine Telemetrie, keine Weitergabe deiner Softwareliste. Bericht und Exporte bleiben auf diesem Rechner und enthalten personenbezogene Daten (z. B. Hostname, Benutzerkonten, IP/MAC): nur an Berechtigte weitergeben. Datenschutzerklärung: https://crusadersoft.com/#datenschutz
+'Alles läuft lokal; es werden keine Inventardaten übertragen. Standardmäßig gehen nur zwei Abrufe nach außen: der KEV-Katalog (CISA, cisa.gov) und die NVD-Daten zu allen KEV-CVEs (NIST NVD, nvd.nist.gov) - dieser Abruf ist für jedes Gerät gleich und verrät nicht, welche Software installiert ist; nur CVEs, die die NVD noch nicht als KEV führt, werden einzeln per CVE-Kennung abgefragt. CISA und NIST sehen deine IP-Adresse. Die BSI-Warnungen sind Opt-in: Ihre Zuordnung kommt von cvewatch.de (für jedes Gerät gleich, keine Gerätedaten), weil das BSI keine Übersicht CVE -> Warnung anbietet. Öffentliche IP, Latenzmessung und Speedtest sind Opt-in (Standard: aus): Die IP-Abfrage geht an api.ipify.org bzw. ifconfig.me, die Latenzmessung pingt www.google.de bzw. www.devicentra.de, der Speedtest lädt 10 MB von crusadersoft.com (es wird nichts hochgeladen); die jeweilige Gegenstelle sieht dabei deine IP-Adresse. Keine Telemetrie, keine Weitergabe deiner Softwareliste. Bericht und Exporte bleiben auf diesem Rechner und enthalten personenbezogene Daten (z. B. Hostname, Benutzerkonten, IP/MAC): nur an Berechtigte weitergeben. Datenschutzerklärung: https://crusadersoft.com/#datenschutz
 Dieses Produkt nutzt Daten der NVD-API, ist aber von der NVD weder empfohlen noch zertifiziert (This product uses data from the NVD API but is not endorsed or certified by the NVD).'
 
     AddSec 'Enterprise' `
@@ -335,12 +370,16 @@ That is all you need at the beginning. Everything below are fine-tuning options 
 '1. System + hardware
 2. Security posture
 3. Network
-4. Software inventory
-5. Load KEV catalog
-6. KEV matching
-7. NVD version check
-8. HTML report
-Progress is shown live on the left; the scan runs as a separate process, so the window stays responsive.'
+4. Outbound tests (only if enabled: public IP, latency, speed test)
+5. Software inventory
+6. Load KEV catalog
+7. BSI advisories & German texts (only if enabled)
+8. KEV matching
+9. NVD version check
+10. Assessment incl. Windows build
+11. HTML report
+12. Comparison with the last scan of this device
+Stages that do not run with the selected options are shown in grey with "(off)". Progress is shown live on the left; the scan runs as a separate process, so the window stays responsive.'
 
     AddSec 'Options and their parameters' `
 '• KEV matching: find actively exploited vulnerabilities (default: on). Off = device inventory and security posture only, no vulnerability matching. Command line: -NoKev
@@ -349,7 +388,7 @@ Progress is shown live on the left; the scan runs as a separate process, so the 
 • NVD API key (optional): free at nvd.nist.gov. Raises the limit from 5 to 50 requests per 30 seconds - the version check becomes much faster and more reliable. Command line: -NvdApiKey or the environment variable CVEWATCH_NVD_API_KEY
 • NVD limit (default: on, 150 new requests per run): Only applies to individual requests - CVEs the bulk download does not cover (e.g. brand new in KEV, not yet marked by the NVD) or when the bulk download fails. Limits how many CVEs a run individually queries from the NVD; cached ones do not count. If the limit is not enough, the report clearly says "Scan incomplete" at the top and you need to scan again: the second run fetches the missing CVEs. Without a limit (untick the box) everything is checked in one run; without an API key that takes a long time. Command line: -NvdMaxCves NUMBER or -NoNvdLimit
 • Use cache instead of downloading (default: off). See "Freshness & cache". Command line: -UseCache
-• Outbound connections (all OFF by default, individually selectable): determine public IP (-PublicIP), measure internet latency (-Latency), download speed test (-SpeedTest); all three together: -External. Details under "Privacy & sources".
+• Outbound connections (all OFF by default, individually selectable): determine public IP (-PublicIP), measure internet latency (-Latency), download speed test (-SpeedTest); all three together: -External. Also: BSI advisories for hits (-Bsi, not part of -External; explanation under -Bsi). Details under "Privacy & sources".
 • Language: the "Deutsch" / "English" button at the top switches the window and the console output of the scan. The HTML report always contains both languages and has its own switch. Command line: -Lang en or -Lang de (default: en)'
 
     AddSec 'Freshness & cache' `
@@ -373,6 +412,7 @@ SCOPE AND FRESHNESS
 • -NoOsCheck: skips only the Windows build check (KEV entries for Windows itself). Saves NVD requests.
 • -OsAllYears: the build check also includes KEV entries older than your Windows release (default: skipped, saves requests; more NVD time).
 • -UseCache: load KEV and NVD from the local cache instead of downloading (fast, also offline).
+• -Bsi (opt-in, off by default): shows the matching BSI CERT-Bund advisories for every KEV hit (title, risk, link to the official WID portal) and loads the KEV texts in German (machine translation, LUMO/cvewatch.de; the English original stays authoritative; from the same file). Why via cvewatch.de: the BSI publishes its advisories as individual CSAF documents without a "CVE -> advisory" index. Otherwise every scanner would have to download thousands of documents or ask the BSI per CVE, which would reveal the installed software. cvewatch.de prepares the official data once and delivers the same file to everyone (KEV CVEs only). Nothing from the device is transmitted; cvewatch.de only sees your IP address. -BsiUrl ADDRESS: own source in the same format.
 • -NvdApiKey KEY: uses an NVD API key (faster). The environment variable CVEWATCH_NVD_API_KEY is safer, because command line arguments are visible to others in the process list (the window therefore also passes the key via environment variable).
 
 OUTBOUND CONNECTIONS (all off by default)
@@ -421,7 +461,7 @@ Colors: red = affected/overdue, orange = due soon/ransomware, green = probably p
 'Each run creates several files under %USERPROFILE%\CVEwatch\assets\<computer name> (as SYSTEM, e.g. via Intune: %ProgramData%\CVEwatch\assets\<computer name>) - four of them can be opened with the buttons at the bottom of the window (always the newest, only clickable if present): report (HTML, readable), inventory (CSV), hits (JSON, machine-readable), log (host summary); plus a summary.json with the management findings by severity. The hits JSON also contains, per CVE, the description, the CVSS score, the affected version ranges, the fix hint and the reason for the verdict - handy for your own evaluations. The switches for automation are listed under "Command line & parameters"; the console never blocks waiting for input. The script outputs a CVEWATCH_SUMMARY line (incl. admin=0/1) and an exit code: 0 = clean, 2 = KEV hit with open version (not rated as patched), 3 = overdue due date, 4 = version affected (5 = administrator rights missing with -RequireAdmin). Ideal for a scheduled task that only reports when something is on fire.'
 
     AddSec 'Privacy & sources' `
-'Everything runs locally; no inventory data is transmitted. By default only two requests go out: the KEV catalog (CISA, cisa.gov) and the NVD data of all KEV CVEs (NIST NVD, nvd.nist.gov) - this download is the same for every device and does not reveal which software is installed; only CVEs the NVD does not mark as KEV yet are requested individually by CVE identifier. CISA and NIST see your IP address. Public IP, latency measurement and speed test are opt-in (default: off): the IP lookup goes to api.ipify.org or ifconfig.me, the latency measurement pings www.google.de or www.devicentra.de, the speed test downloads 10 MB from crusadersoft.com (nothing is uploaded); the respective server sees your IP address. No telemetry, no sharing of your software list. Report and exports stay on this computer and contain personal data (e.g. host name, user accounts, IP/MAC): share only with authorized persons. Privacy policy: https://crusadersoft.com/#datenschutz
+'Everything runs locally; no inventory data is transmitted. By default only two requests go out: the KEV catalog (CISA, cisa.gov) and the NVD data of all KEV CVEs (NIST NVD, nvd.nist.gov) - this download is the same for every device and does not reveal which software is installed; only CVEs the NVD does not mark as KEV yet are requested individually by CVE identifier. The BSI advisories are opt-in: their mapping comes from cvewatch.de (same for every device, no device data) because the BSI offers no CVE -> advisory index. CISA and NIST see your IP address. Public IP, latency measurement and speed test are opt-in (default: off): the IP lookup goes to api.ipify.org or ifconfig.me, the latency measurement pings www.google.de or www.devicentra.de, the speed test downloads 10 MB from crusadersoft.com (nothing is uploaded); the respective server sees your IP address. No telemetry, no sharing of your software list. Report and exports stay on this computer and contain personal data (e.g. host name, user accounts, IP/MAC): share only with authorized persons. Privacy policy: https://crusadersoft.com/#datenschutz
 This product uses data from the NVD API but is not endorsed or certified by the NVD.'
 
     AddSec 'Enterprise' `
@@ -765,7 +805,7 @@ function Show-CVEwatchGui {
     # ---------------------------------------------------------------- Fenster
     $form = New-Object System.Windows.Forms.Form
     $form.Text=$(if ($isAdminGui) { "CVEwatch - Asset Scanner v$ScriptVersion" } else { (G "CVEwatch - Asset Scanner v$ScriptVersion (kein Administrator - eingeschränkt)" "CVEwatch - Asset Scanner v$ScriptVersion (not administrator - limited)") })
-    $form.ClientSize=New-Object System.Drawing.Size(780,854)
+    $form.ClientSize=New-Object System.Drawing.Size(780,856)
     $form.StartPosition='CenterScreen'; $form.BackColor=$cBg; $form.ForeColor=$cText
     $form.Font=New-Object System.Drawing.Font('Segoe UI',9)
     $form.Icon=[System.Drawing.Icon]::FromHandle(([System.Drawing.Bitmap]::new((Reset-Stream $MAINiconstream)).GetHIcon()))
@@ -857,25 +897,29 @@ function Show-CVEwatchGui {
     $hdrLine=New-Object System.Windows.Forms.Panel; $hdrLine.Location='0,80'; $hdrLine.Size='780,1'; $hdrLine.BackColor=$cLine; $form.Controls.Add($hdrLine)
 
     $sub=New-Object System.Windows.Forms.Label
-    $sub.Text=(G 'Agentless KEV-Triage für Windows: findet installierte Produkte, die in aktiv ausgenutzten Schwachstellen (CISA KEV) vorkommen, und prüft per NVD, ob deine Version betroffen ist. Alles läuft lokal - nach außen gehen nur KEV-/NVD-Abrufe; IP-Abfrage, Latenz und Speedtest nur, wenn du sie unten aktivierst.' 'Agentless KEV triage for Windows: finds installed products that appear in actively exploited vulnerabilities (CISA KEV) and checks via the NVD whether your version is affected. Everything runs locally - only KEV/NVD requests go out; IP lookup, latency and speed test only if you enable them below.')
+    $sub.Text=(G 'Agentless KEV-Triage für Windows: findet installierte Produkte, die in aktiv ausgenutzten Schwachstellen (CISA KEV) vorkommen, und prüft per NVD, ob deine Version betroffen ist. Alles läuft lokal - nach außen gehen nur KEV-/NVD-Abrufe; BSI-Warnungen/deutsche Texte (cvewatch.de), IP-Abfrage, Latenz und Speedtest nur, wenn du sie aktivierst.' 'Agentless KEV triage for Windows: finds installed products that appear in actively exploited vulnerabilities (CISA KEV) and checks via the NVD whether your version is affected. Everything runs locally - only KEV/NVD requests go out; BSI advisories/German texts (cvewatch.de), IP lookup, latency and speed test only if you enable them.')
     $sub.ForeColor=$cMut; $sub.Location='26,90'; $sub.Size='730,46'; $form.Controls.Add($sub)
 
     # Karte "Ablauf"
-    $gb = New-Card (G 'Ablauf' 'Process') 24 140 350 292
+    $gb = New-Card (G 'Ablauf' 'Process') 24 140 350 316
     $form.Controls.Add($gb)
     $stages=[ordered]@{ 'system'='System + Hardware'; 'posture'=(G 'Sicherheits-Posture' 'Security posture'); 'net'=(G 'Netzwerk' 'Network');
-        'inv'=(G 'Software-Inventar' 'Software inventory'); 'kev'=(G 'KEV-Katalog laden' 'Load KEV catalog'); 'match'=(G 'KEV-Abgleich' 'KEV matching');
-        'nvd'=(G 'Versionsabgleich (NVD)' 'Version check (NVD)'); 'report'=(G 'HTML-Report erzeugen' 'Create HTML report') }
-    $stageOrder=@('system','posture','net','inv','kev','match','nvd','report')
-    $stageLabels=@{}; $yy=40
+        'ext'=(G 'Tests nach außen (IP, Latenz, Speed)' 'Outbound tests (IP, latency, speed)');
+        'inv'=(G 'Software-Inventar' 'Software inventory'); 'kev'=(G 'KEV-Katalog laden' 'Load KEV catalog');
+        'bsi'=(G 'BSI-Warnungen & deutsche Texte' 'BSI advisories & German texts'); 'match'=(G 'KEV-Abgleich' 'KEV matching');
+        'nvd'=(G 'Versionsabgleich (NVD)' 'Version check (NVD)'); 'verdict'=(G 'Bewertung inkl. Windows-Build' 'Assessment incl. Windows build');
+        'report'=(G 'HTML-Report erzeugen' 'Create HTML report'); 'delta'=(G 'Vergleich mit letztem Scan' 'Comparison with last scan') }
+    $stageOrder=@('system','posture','net','ext','inv','kev','bsi','match','nvd','verdict','report','delta')
+    $script:skipStages=@{}
+    $stageLabels=@{}; $yy=36
     foreach ($k in $stages.Keys) {
         $l=New-Object System.Windows.Forms.Label
-        $l.Text="$gIdle   $($stages[$k])"; $l.Font=$fStage; $l.ForeColor=$cMut; $l.Location="16,$yy"; $l.Size='318,24'
-        $gb.Controls.Add($l); $stageLabels[$k]=$l; $yy+=25
+        $l.Text="$gIdle   $($stages[$k])"; $l.Font=$fStage; $l.ForeColor=$cMut; $l.Location="16,$yy"; $l.Size='326,22'
+        $gb.Controls.Add($l); $stageLabels[$k]=$l; $yy+=22
     }
 
     # Karte "Optionen"
-    $gbo = New-Card (G 'Optionen' 'Options') 390 140 366 292
+    $gbo = New-Card (G 'Optionen' 'Options') 390 140 366 316
     $form.Controls.Add($gbo)
 
     $cbKev=New-Object System.Windows.Forms.CheckBox
@@ -889,55 +933,58 @@ function Show-CVEwatchGui {
     $cbOs=New-Object System.Windows.Forms.CheckBox
     $cbOs.Text=(G '+ Windows-Build prüfen (KEV-Einträge zu Windows)' '+ Check Windows build (KEV entries for Windows)'); $cbOs.Checked=$true; $cbOs.ForeColor=$cText
     $cbOs.Location='36,88'; $cbOs.Size='318,22'; $gbo.Controls.Add($cbOs)
+    $cbBsi=New-Object System.Windows.Forms.CheckBox
+    $cbBsi.Text=(G '+ BSI-Warnungen + deutsche Texte (cvewatch.de)' '+ BSI advisories + German texts (cvewatch.de)'); $cbBsi.Checked=$false; $cbBsi.ForeColor=$cText
+    $cbBsi.Location='36,112'; $cbBsi.Size='318,22'; $gbo.Controls.Add($cbBsi)
     # Abhängigkeiten: Build-Abgleich braucht den NVD-Versionsabgleich, dieser den KEV-Abgleich (ohne KEV-Abgleich wird auch der Versionsabgleich abgewählt; der Build-Abgleich behält sein Häkchen und wird nur gedämpft)
-    $cbKev.Add_CheckedChanged({ $cbVer.Enabled=$cbKev.Checked; if (-not $cbKev.Checked) { $cbVer.Checked=$false }; $cbOs.Enabled=($cbKev.Checked -and $cbVer.Checked) })
+    $cbKev.Add_CheckedChanged({ $cbVer.Enabled=$cbKev.Checked; if (-not $cbKev.Checked) { $cbVer.Checked=$false }; $cbOs.Enabled=($cbKev.Checked -and $cbVer.Checked); $cbBsi.Enabled=$cbKev.Checked })
     $cbVer.Add_CheckedChanged({ $cbOs.Enabled=($cbKev.Checked -and $cbVer.Checked) })
 
     $lblKey=New-Object System.Windows.Forms.Label
-    $lblKey.Text=(G 'NVD API-Key (optional, schneller):' 'NVD API key (optional, faster):'); $lblKey.ForeColor=$cMut; $lblKey.Location='16,116'; $lblKey.Size='338,18'
+    $lblKey.Text=(G 'NVD API-Key (optional, schneller):' 'NVD API key (optional, faster):'); $lblKey.ForeColor=$cMut; $lblKey.Location='16,140'; $lblKey.Size='338,18'
     $gbo.Controls.Add($lblKey)
     $tbKey=New-Object System.Windows.Forms.TextBox
-    $tbKey.Location='16,136'; $tbKey.Size='334,24'; $tbKey.BackColor=$cBg; $tbKey.ForeColor=$cText; $tbKey.BorderStyle='FixedSingle'
+    $tbKey.Location='16,160'; $tbKey.Size='334,24'; $tbKey.BackColor=$cBg; $tbKey.ForeColor=$cText; $tbKey.BorderStyle='FixedSingle'
     $tbKey.UseSystemPasswordChar=$true   # Key nicht im Klartext anzeigen (Bildschirmfreigabe, Screenshots)
     $gbo.Controls.Add($tbKey)
 
     $cbCache=New-Object System.Windows.Forms.CheckBox
     $cbCache.Text=(G 'Cache verwenden statt frisch laden (schneller)' 'Use cache instead of downloading (faster)'); $cbCache.Checked=$false; $cbCache.ForeColor=$cMut
-    $cbCache.Location='16,168'; $cbCache.Size='338,22'; $gbo.Controls.Add($cbCache)
+    $cbCache.Location='16,192'; $cbCache.Size='338,22'; $gbo.Controls.Add($cbCache)
 
     $cbLimit=New-Object System.Windows.Forms.CheckBox
     $cbLimit.Text=(G 'NVD-Limit: höchstens 150 neue Abfragen pro Lauf' 'NVD limit: at most 150 new requests per run'); $cbLimit.Checked=$true; $cbLimit.ForeColor=$cText
-    $cbLimit.Location='16,190'; $cbLimit.Size='338,22'; $gbo.Controls.Add($cbLimit)
+    $cbLimit.Location='16,214'; $cbLimit.Size='338,22'; $gbo.Controls.Add($cbLimit)
 
     $lblHint=New-Object System.Windows.Forms.Label
     $lblHint.Text=(G 'Ohne KEV-Abgleich: nur Inventar, Posture & Netzwerk. Neue KEV-CVEs werden immer frisch geladen.' 'Without KEV matching: inventory, posture & network only. New KEV CVEs are always downloaded fresh.')
-    $lblHint.Font=New-Object System.Drawing.Font('Segoe UI',8.5); $lblHint.ForeColor=$cMut; $lblHint.Location='16,214'; $lblHint.Size='338,30'; $gbo.Controls.Add($lblHint)
+    $lblHint.Font=New-Object System.Drawing.Font('Segoe UI',8.5); $lblHint.ForeColor=$cMut; $lblHint.Location='16,238'; $lblHint.Size='338,30'; $gbo.Controls.Add($lblHint)
 
     $btnStart=New-Object System.Windows.Forms.Button
-    $btnStart.Text=(G 'Scan starten' 'Start scan'); $btnStart.Location='16,246'; $btnStart.Size='334,38'
+    $btnStart.Text=(G 'Scan starten' 'Start scan'); $btnStart.Location='16,270'; $btnStart.Size='334,38'
     $btnStart.Font=New-Object System.Drawing.Font('Segoe UI',10.5,[System.Drawing.FontStyle]::Bold)
     Style-Button $btnStart $true 10
     $gbo.Controls.Add($btnStart)
 
     # --- Verbindungen nach außen: alles Opt-in, Standard AUS (Datenschutz durch Voreinstellung) ---
-    $gbx = New-Card (G 'Verbindungen nach außen' 'Outbound connections') 24 444 732 118
+    $gbx = New-Card (G 'Verbindungen nach außen' 'Outbound connections') 24 468 732 104
     $form.Controls.Add($gbx)
     $lblOpt=New-Object System.Windows.Forms.Label
     $lblOpt.Text=(G 'optional, standardmäßig aus' 'optional, off by default'); $lblOpt.ForeColor=$cMut; $lblOpt.AutoSize=$true; $lblOpt.BackColor=$cSurf
     $lblOpt.Location=New-Object System.Drawing.Point((16 + $gbx.Controls[0].PreferredWidth + 10), 12); $gbx.Controls.Add($lblOpt)
 
     $cbIP=New-Object System.Windows.Forms.CheckBox
-    $cbIP.Text=(G 'Öffentliche IP ermitteln' 'Determine public IP'); $cbIP.Checked=$false; $cbIP.ForeColor=$cText; $cbIP.Location='16,38'; $cbIP.Size='210,22'; $gbx.Controls.Add($cbIP)
+    $cbIP.Text=(G 'Öffentliche IP ermitteln' 'Determine public IP'); $cbIP.Checked=$false; $cbIP.ForeColor=$cText; $cbIP.Location='16,34'; $cbIP.Size='210,22'; $gbx.Controls.Add($cbIP)
     $lblIP=New-Object System.Windows.Forms.Label
-    $lblIP.Text=(G 'Anfrage an api.ipify.org / ifconfig.me (Drittanbieter sehen deine IP)' 'Request to api.ipify.org / ifconfig.me (third parties see your IP)'); $lblIP.ForeColor=$cMut; $lblIP.Location='232,41'; $lblIP.Size='486,18'; $gbx.Controls.Add($lblIP)
+    $lblIP.Text=(G 'Anfrage an api.ipify.org / ifconfig.me (Drittanbieter sehen deine IP)' 'Request to api.ipify.org / ifconfig.me (third parties see your IP)'); $lblIP.ForeColor=$cMut; $lblIP.Location='232,37'; $lblIP.Size='486,18'; $gbx.Controls.Add($lblIP)
     $cbLat=New-Object System.Windows.Forms.CheckBox
-    $cbLat.Text=(G 'Internet-Latenz messen' 'Measure internet latency'); $cbLat.Checked=$false; $cbLat.ForeColor=$cText; $cbLat.Location='16,62'; $cbLat.Size='210,22'; $gbx.Controls.Add($cbLat)
+    $cbLat.Text=(G 'Internet-Latenz messen' 'Measure internet latency'); $cbLat.Checked=$false; $cbLat.ForeColor=$cText; $cbLat.Location='16,56'; $cbLat.Size='210,22'; $gbx.Controls.Add($cbLat)
     $lblLat=New-Object System.Windows.Forms.Label
-    $lblLat.Text=(G 'Ping an www.google.de / www.devicentra.de (die Ziele sehen deine IP)' 'Ping to www.google.de / www.devicentra.de (the targets see your IP)'); $lblLat.ForeColor=$cMut; $lblLat.Location='232,65'; $lblLat.Size='486,18'; $gbx.Controls.Add($lblLat)
+    $lblLat.Text=(G 'Ping an www.google.de / www.devicentra.de (die Ziele sehen deine IP)' 'Ping to www.google.de / www.devicentra.de (the targets see your IP)'); $lblLat.ForeColor=$cMut; $lblLat.Location='232,59'; $lblLat.Size='486,18'; $gbx.Controls.Add($lblLat)
     $cbSpeed=New-Object System.Windows.Forms.CheckBox
-    $cbSpeed.Text=(G 'Download-Speedtest' 'Download speed test'); $cbSpeed.Checked=$false; $cbSpeed.ForeColor=$cText; $cbSpeed.Location='16,86'; $cbSpeed.Size='210,22'; $gbx.Controls.Add($cbSpeed)
+    $cbSpeed.Text=(G 'Download-Speedtest' 'Download speed test'); $cbSpeed.Checked=$false; $cbSpeed.ForeColor=$cText; $cbSpeed.Location='16,78'; $cbSpeed.Size='210,22'; $gbx.Controls.Add($cbSpeed)
     $lblSpd=New-Object System.Windows.Forms.Label
-    $lblSpd.Text=(G 'lädt 10 MB von crusadersoft.com (dessen Server-Log enthält deine IP)' 'downloads 10 MB from crusadersoft.com (its server log contains your IP)'); $lblSpd.ForeColor=$cMut; $lblSpd.Location='232,89'; $lblSpd.Size='486,18'; $gbx.Controls.Add($lblSpd)
+    $lblSpd.Text=(G 'lädt 10 MB von crusadersoft.com (dessen Server-Log enthält deine IP)' 'downloads 10 MB from crusadersoft.com (its server log contains your IP)'); $lblSpd.ForeColor=$cMut; $lblSpd.Location='232,81'; $lblSpd.Size='486,18'; $gbx.Controls.Add($lblSpd)
     $llDs=New-Object System.Windows.Forms.LinkLabel
     $llDs.Text=(G 'Was wird übertragen? Datenschutzerklärung' 'What is transmitted? Privacy policy'); $llDs.AutoSize=$true
     $llDs.LinkColor=$cBlue; $llDs.ActiveLinkColor=$cBlue; $llDs.BackColor=$cSurf
@@ -946,14 +993,14 @@ function Show-CVEwatchGui {
     $gbx.Controls.Add($llDs)
 
     # Fortschritt: schlanker Balken (Spur + Füllung) mit Prozentanzeige; Werte setzt Set-Progress
-    $pb=New-Object System.Windows.Forms.Panel; $pb.Location='24,578'; $pb.Size='676,8'; $pb.BackColor=$cSurf2; $form.Controls.Add($pb)
+    $pb=New-Object System.Windows.Forms.Panel; $pb.Location='24,580'; $pb.Size='676,8'; $pb.BackColor=$cSurf2; $form.Controls.Add($pb)
     Set-Round $pb 4
     $pbFill=New-Object System.Windows.Forms.Panel; $pbFill.Location='0,0'; $pbFill.Size=New-Object System.Drawing.Size(0,8); $pbFill.BackColor=$cBlue; $pb.Controls.Add($pbFill)
     $pctLbl=New-Object System.Windows.Forms.Label
-    $pctLbl.Text='0 %'; $pctLbl.ForeColor=$cMut; $pctLbl.TextAlign='MiddleRight'; $pctLbl.Location='706,572'; $pctLbl.Size='50,20'; $form.Controls.Add($pctLbl)
+    $pctLbl.Text='0 %'; $pctLbl.ForeColor=$cMut; $pctLbl.TextAlign='MiddleRight'; $pctLbl.Location='706,574'; $pctLbl.Size='50,20'; $form.Controls.Add($pctLbl)
 
     # Karte "Protokoll"
-    $gbl = New-Card (G 'Protokoll' 'Log') 24 598 732 138
+    $gbl = New-Card (G 'Protokoll' 'Log') 24 600 732 138
     $form.Controls.Add($gbl)
     $logbox=New-Object System.Windows.Forms.RichTextBox
     $logbox.Location='14,34'; $logbox.Size='704,96'; $logbox.BackColor=$cSurf; $logbox.ForeColor=$cText
@@ -962,20 +1009,20 @@ function Show-CVEwatchGui {
 
     $status=New-Object System.Windows.Forms.Label
     $status.Text=$(if ($isAdminGui) { (G 'Bereit.' 'Ready.') } else { (G 'Bereit. Hinweis: nicht als Administrator gestartet, der Scan wird unvollständig.' 'Ready. Note: not started as administrator, the scan will be incomplete.') }); $status.ForeColor=$(if ($isAdminGui) { $cMut } else { $cAmber }); $status.Font=New-Object System.Drawing.Font('Segoe UI',9.5)
-    $status.Location='26,746'; $status.Size='730,22'; $form.Controls.Add($status)
+    $status.Location='26,748'; $status.Size='730,22'; $form.Controls.Add($status)
 
     # Export-Knöpfe: je nur klickbar, wenn ein Bericht dieser Art vorliegt (es wird immer der neueste geöffnet)
     $btnHtml=New-Object System.Windows.Forms.Button
-    $btnHtml.Text='Report (HTML)'; $btnHtml.Location='24,772'; $btnHtml.Size='174,36'; $btnHtml.Enabled=$false
+    $btnHtml.Text='Report (HTML)'; $btnHtml.Location='24,774'; $btnHtml.Size='174,36'; $btnHtml.Enabled=$false
     Style-Button $btnHtml $true; $form.Controls.Add($btnHtml)
     $btnCsv=New-Object System.Windows.Forms.Button
-    $btnCsv.Text=(G 'Inventar (CSV)' 'Inventory (CSV)'); $btnCsv.Location='210,772'; $btnCsv.Size='174,36'; $btnCsv.Enabled=$false
+    $btnCsv.Text=(G 'Inventar (CSV)' 'Inventory (CSV)'); $btnCsv.Location='210,774'; $btnCsv.Size='174,36'; $btnCsv.Enabled=$false
     Style-Button $btnCsv $false; $form.Controls.Add($btnCsv)
     $btnJson=New-Object System.Windows.Forms.Button
-    $btnJson.Text=(G 'Treffer (JSON)' 'Hits (JSON)'); $btnJson.Location='396,772'; $btnJson.Size='174,36'; $btnJson.Enabled=$false
+    $btnJson.Text=(G 'Treffer (JSON)' 'Hits (JSON)'); $btnJson.Location='396,774'; $btnJson.Size='174,36'; $btnJson.Enabled=$false
     Style-Button $btnJson $false; $form.Controls.Add($btnJson)
     $btnLog=New-Object System.Windows.Forms.Button
-    $btnLog.Text='Log (TXT)'; $btnLog.Location='582,772'; $btnLog.Size='174,36'; $btnLog.Enabled=$false
+    $btnLog.Text='Log (TXT)'; $btnLog.Location='582,774'; $btnLog.Size='174,36'; $btnLog.Enabled=$false
     Style-Button $btnLog $false; $form.Controls.Add($btnLog)
     # Aussehen folgt dem Zustand: deaktiviert = gedämpft, aktiv = Primär- bzw. Sekundärfarbe
     $primaryBtns = @($btnStart, $btnHtml)
@@ -990,23 +1037,23 @@ function Show-CVEwatchGui {
 
     # Footer: Links + Enterprise-Hinweis
     $llCrusader=New-Object System.Windows.Forms.LinkLabel
-    $llCrusader.Text='crusadersoft.com'; $llCrusader.Location='24,822'; $llCrusader.AutoSize=$true
+    $llCrusader.Text='crusadersoft.com'; $llCrusader.Location='24,824'; $llCrusader.AutoSize=$true
     $llCrusader.LinkColor=$cBlue; $llCrusader.ActiveLinkColor=$cBlue; $llCrusader.BackColor=$cBg
     $llCrusader.Add_LinkClicked({ try { Start-Process 'https://crusadersoft.com' } catch {} })
     $form.Controls.Add($llCrusader)
     $llCve=New-Object System.Windows.Forms.LinkLabel
-    $llCve.Text='cvewatch.de'; $llCve.Location='148,822'; $llCve.AutoSize=$true
+    $llCve.Text='cvewatch.de'; $llCve.Location='148,824'; $llCve.AutoSize=$true
     $llCve.LinkColor=$cBlue; $llCve.ActiveLinkColor=$cBlue; $llCve.BackColor=$cBg
     $llCve.Add_LinkClicked({ try { Start-Process 'https://cvewatch.de' } catch {} })
     $form.Controls.Add($llCve)
     $llDsF=New-Object System.Windows.Forms.LinkLabel
-    $llDsF.Text=(G 'Datenschutz' 'Privacy'); $llDsF.Location='238,822'; $llDsF.AutoSize=$true
+    $llDsF.Text=(G 'Datenschutz' 'Privacy'); $llDsF.Location='238,824'; $llDsF.AutoSize=$true
     $llDsF.LinkColor=$cBlue; $llDsF.ActiveLinkColor=$cBlue; $llDsF.BackColor=$cBg
     $llDsF.Add_LinkClicked({ try { Start-Process 'https://crusadersoft.com/#datenschutz' } catch {} })
     $form.Controls.Add($llDsF)
     $llEnt=New-Object System.Windows.Forms.Label
     $llEnt.Text=(G 'Multi-Report-Auswertung · FleetScan · Netzwerkscan: nur Enterprise.' 'Multi-report analysis · FleetScan · network scan: Enterprise only.')
-    $llEnt.ForeColor=$cMut; $llEnt.TextAlign='MiddleRight'; $llEnt.Location='336,822'; $llEnt.Size='420,18'; $form.Controls.Add($llEnt)
+    $llEnt.ForeColor=$cMut; $llEnt.TextAlign='MiddleRight'; $llEnt.Location='336,824'; $llEnt.Size='420,18'; $form.Controls.Add($llEnt)
 
     # Tooltips: kurze Erklärung zu jeder Option
     $tt=New-Object System.Windows.Forms.ToolTip; $tt.AutoPopDelay=25000; $tt.InitialDelay=400; $tt.ReshowDelay=200
@@ -1018,6 +1065,7 @@ function Show-CVEwatchGui {
     $tt.SetToolTip($cbCache,(G 'Nutzt zwischengespeicherte KEV-/NVD-Daten statt sie neu zu laden: schneller und ohne Internetzugriff, aber eventuell nicht mehr aktuell.' 'Uses cached KEV/NVD data instead of downloading it again: faster and without internet access, but possibly out of date.'))
     $tt.SetToolTip($cbIP,(G 'Ermittelt die öffentliche IP-Adresse über api.ipify.org bzw. ifconfig.me (Drittanbieter). Standardmäßig aus, damit keine Verbindung zu Dritten entsteht.' 'Determines the public IP address via api.ipify.org or ifconfig.me (third parties). Off by default, so that no connection to third parties is made.'))
     $tt.SetToolTip($cbLat,(G 'Misst die Antwortzeit zum Internet per Ping an www.google.de bzw. www.devicentra.de. Standardmäßig aus; die Ziele sehen deine IP-Adresse.' 'Measures the response time to the internet via ping to www.google.de or www.devicentra.de. Off by default; the targets see your IP address.'))
+    $tt.SetToolTip($cbBsi,(G 'Zeigt zu jedem KEV-Treffer die passenden Warnungen des BSI CERT-Bund (Titel, Risiko, Link ins offizielle WID-Portal) und die KEV-Texte auf Deutsch (maschinelle Übersetzung, LUMO/cvewatch.de; das englische Original bleibt maßgeblich). Das BSI bietet keine Übersicht CVE -> Warnung an; ohne Aufbereitung müsste der Scanner tausende Dokumente laden oder pro CVE beim BSI nachfragen (verrät deine Software). cvewatch.de bereitet die offiziellen Daten deshalb auf und liefert allen dieselbe Datei. Es werden keine Gerätedaten übertragen. Standardmäßig aus.' 'Shows the matching BSI CERT-Bund advisories for every KEV hit (title, risk, link to the official WID portal) and the KEV texts in German (machine translation, LUMO/cvewatch.de; the English original stays authoritative). The BSI offers no CVE -> advisory index; without preparation the scanner would have to download thousands of documents or ask the BSI per CVE (reveals your software). cvewatch.de therefore prepares the official data and delivers the same file to everyone. No device data is transmitted. Off by default.'))
     $tt.SetToolTip($cbSpeed,(G 'Lädt eine 10-MB-Datei von crusadersoft.com und misst den Durchsatz. Es wird nichts hochgeladen. Standardmäßig aus (Datenvolumen, Server-Log mit deiner IP).' 'Downloads a 10 MB file from crusadersoft.com and measures the throughput. Nothing is uploaded. Off by default (data volume, server log with your IP).'))
     $tt.SetToolTip($btnLang,(G 'Oberfläche und Konsolenausgabe auf Englisch umstellen. Der HTML-Report enthält immer beide Sprachen.' 'Switch the window and console output to German. The HTML report always contains both languages.'))
     $tt.SetToolTip($btnStart,(G 'Startet den Scan als eigenen Prozess. Der Bericht öffnet sich danach im Browser.' 'Starts the scan as a separate process. The report then opens in the browser.'))
@@ -1040,6 +1088,7 @@ function Show-CVEwatchGui {
         if ($state -eq 'run')  { $lbl.Text="$gRun   $($stages[$key])";  $lbl.ForeColor=$cBlue; $lbl.Font=$fStageOn }
         if ($state -eq 'done') { $lbl.Text="$gDone   $($stages[$key])"; $lbl.ForeColor=$cGrn;  $lbl.Font=$fStage }
         if ($state -eq 'idle') { $lbl.Text="$gIdle   $($stages[$key])"; $lbl.ForeColor=$cMut;  $lbl.Font=$fStage }
+        if ($state -eq 'skip') { $lbl.Text="$([char]0x2013)   $($stages[$key])  $(G '(aus)' '(off)')"; $lbl.ForeColor=$cLine; $lbl.Font=$fStage }
     }
     # Fortschrittsbalken (Panel-Füllung) + Prozentanzeige
     function Set-Progress([int]$v) {
@@ -1084,7 +1133,7 @@ function Show-CVEwatchGui {
         $script:proc = $null                 # Tick prüft HasExited nicht mehr, der Abschluss kann nicht erneut ausgelöst werden
         # Letzte Zeilen der Status-Datei nachlesen (das Kind kann nach dem letzten Tick noch 'reportpath' geschrieben haben)
         try { foreach ($ln in @(Get-Content -LiteralPath $script:statusPath -EA SilentlyContinue)) { if ("$ln" -like "reportpath`t*") { $script:reportPath = (("$ln" -split "`t", 2)[1]).Trim() }; if ("$ln" -like "summary`t*") { $script:summaryLine = (("$ln" -split "`t", 2)[1]) } } } catch {}
-        foreach ($k in $stageOrder) { Set-Stage $k 'done' }
+        foreach ($k in $stageOrder) { if (-not $script:skipStages[$k]) { Set-Stage $k 'done' } }
         Set-Progress 100
         if (-not $script:reportPath) { $script:reportPath = Find-LatestReport }
         if ($script:reportPath -and (Test-Path $script:reportPath)) {
@@ -1147,7 +1196,7 @@ function Show-CVEwatchGui {
                 }
                 if ($stageLabels.ContainsKey($tok)) {
                     $idx=[array]::IndexOf($stageOrder,$tok)
-                    for ($j=0; $j -lt $idx; $j++) { Set-Stage $stageOrder[$j] 'done' }
+                    for ($j=0; $j -lt $idx; $j++) { if (-not $script:skipStages[$stageOrder[$j]]) { Set-Stage $stageOrder[$j] 'done' } }
                     Set-Stage $tok 'run'
                     Set-Progress ([Math]::Min(95,[int](($idx/$stageOrder.Count)*100)))
                 }
@@ -1191,7 +1240,14 @@ function Show-CVEwatchGui {
             $script:adminAck = $true   # bewusst fortfahren: für diese Sitzung nicht erneut fragen
         }
         $btnStart.Enabled=$false; $btnLang.Enabled=$false; $btnStart.Text=(G 'Läuft ...' 'Running ...'); $logbox.Clear()
-        foreach ($k in $stageOrder) { Set-Stage $k 'idle' }
+        # Stufen, die mit den gewählten Optionen nicht laufen, als "(aus)" zeigen statt sie still auszulassen
+        $script:skipStages=@{
+            'ext'     = -not ($cbIP.Checked -or $cbLat.Checked -or $cbSpeed.Checked)
+            'kev'     = -not $cbKev.Checked; 'match' = -not $cbKev.Checked
+            'bsi'     = -not ($cbKev.Checked -and $cbBsi.Checked)
+            'nvd'     = -not ($cbKev.Checked -and $cbVer.Checked); 'verdict' = -not ($cbKev.Checked -and $cbVer.Checked)
+        }
+        foreach ($k in $stageOrder) { if ($script:skipStages[$k]) { Set-Stage $k 'skip' } else { Set-Stage $k 'idle' } }
         Set-Progress 0; $status.Text=(G 'Scan läuft ... (das Fenster bleibt bedienbar)' 'Scan running ... (the window stays responsive)'); $status.ForeColor=$cBlue
         $script:reportPath=''; $script:lastCount=0; $script:finished=$false; $script:summaryLine=''; $script:nvdBulkSeen=$false
         try { '' | Out-File -LiteralPath $script:statusPath -Encoding UTF8 } catch {}
@@ -1205,6 +1261,7 @@ function Show-CVEwatchGui {
         if ($cbIP.Checked)    { $psArgs+='-PublicIP' }
         if ($cbLat.Checked)   { $psArgs+='-Latency' }
         if ($cbSpeed.Checked) { $psArgs+='-SpeedTest' }
+        if ($cbBsi.Checked -and $cbKev.Checked) { $psArgs+='-Bsi' }
         # Key per Umgebungsvariable statt Kommandozeile (Argumente sind in der Prozessliste für andere sichtbar)
         if ($tbKey.Text.Trim())  { $env:CVEWATCH_NVD_API_KEY = $tbKey.Text.Trim() }
 
@@ -1285,6 +1342,7 @@ $ReportPath  = Join-Path $HostDir "$HostName$ScanStamp.report.html"
 $StatePath   = Join-Path $HostDir 'last_state.json'   # Stand des letzten Laufs (für Diff "neu seit ...")
 $KevCache    = Join-Path $WorkRoot 'kev_catalog.json'
 $KevCacheTtlHours = 24        # KEV wird täglich aktualisiert -> Cache 24h vorhalten
+$BsiCache    = Join-Path $WorkRoot 'certbund_kev.json'   # BSI CERT-Bund: CVE -> WID-Warnungen (nur KEV-CVEs)
 
 # --- Versionsabgleich (NVD CPE) ---
 # Zieht für die bereits gematchten CVEs die Versionsbereiche aus der NVD und
@@ -2827,7 +2885,7 @@ try {
 
 # Öffentliche IP: OPT-IN (-PublicIP / GUI-Option). Ohne Opt-in wird dafür nichts nach außen gesendet.
 if ($PublicIP) {
-    Emit 'net' ((G '[*] Ermittle öffentliche IP ({0}) ...' '[*] Determining public IP ({0}) ...') -f ((@($OutgoingIPSources | ForEach-Object { ([uri]$_).Host })) -join ' / '))
+    Emit 'ext' ((G '[*] Ermittle öffentliche IP ({0}) ...' '[*] Determining public IP ({0}) ...') -f ((@($OutgoingIPSources | ForEach-Object { ([uri]$_).Host })) -join ' / '))
     foreach ($src in $OutgoingIPSources) {
         try { $OutIP = (Invoke-RestMethod -Uri $src -TimeoutSec 3).Trim(); if ($OutIP) { break } } catch {}
     }
@@ -2835,7 +2893,7 @@ if ($PublicIP) {
 
 # Internet-Latenz: OPT-IN (-Latency / GUI-Option). Der Ping an das Gateway bleibt lokal und läuft immer.
 if ($Latency) {
-    Emit 'net' ((G '[*] Messe Latenz ({0}) ...' '[*] Measuring latency ({0}) ...') -f ($PingTargets -join ' / '))
+    Emit 'ext' ((G '[*] Messe Latenz ({0}) ...' '[*] Measuring latency ({0}) ...') -f ($PingTargets -join ' / '))
     foreach ($t in $PingTargets) {
         $ms = Get-PingAvg $t $PingCount
         if ($null -ne $ms) { $PingMs = "$ms ms -> $t"; break }
@@ -2852,10 +2910,10 @@ if ($Gateway -and $Gateway -ne 'n/a') {
 $Speed = $null
 if (-not ($PublicIP -or $Latency -or $SpeedTest)) { Emit 'net' (G '[*] Keine Tests nach außen aktiv (öffentliche IP, Latenz, Speedtest sind Opt-in).' '[*] No outbound tests active (public IP, latency, speed test are opt-in).') }
 if ($SpeedTest) {
-    Emit 'net' ((G '[*] Download-Speedtest ({0}) ...' '[*] Download speed test ({0}) ...') -f $SpeedTestUrl)
+    Emit 'ext' ((G '[*] Download-Speedtest ({0}) ...' '[*] Download speed test ({0}) ...') -f $SpeedTestUrl)
     $Speed = Measure-DownloadSpeed -Url $SpeedTestUrl -TimeoutSec $SpeedTestTimeoutSec
-    if ($Speed.Ok) { Emit 'net' "[*] Download: $(LT $Speed.Text) - $(LT $Speed.Detail)" }
-    else           { Emit 'net' ((G '[!] Speedtest fehlgeschlagen: ' '[!] Speed test failed: ') + $Speed.Detail) 'Yellow' }
+    if ($Speed.Ok) { Emit 'ext' "[*] Download: $(LT $Speed.Text) - $(LT $Speed.Detail)" }
+    else           { Emit 'ext' ((G '[!] Speedtest fehlgeschlagen: ' '[!] Speed test failed: ') + $Speed.Detail) 'Yellow' }
 }
 
 #endregion
@@ -2926,19 +2984,40 @@ try {
 if ($script:InvOtherUsers.Count -gt 0) { Emit-InvStep (G 'Registry (weitere angemeldete Benutzer)' 'Registry (other signed-in users)') " ($($script:InvOtherUsers -join ', '))" }
 
 # 2) Winget  (UTF-8 erzwingen gegen Locale-/Spinner-Probleme)
+$script:WingetPkgs = New-Object System.Collections.Generic.List[object]   # Name/ID/Version/Verfügbar je Paket (für "So beheben")
 $wingetOk = [bool](Get-Command winget -EA SilentlyContinue)
 try {
     $prevEnc = [Console]::OutputEncoding
     [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
     $wg = winget list --source winget --accept-source-agreements --disable-interactivity 2>$null
     [Console]::OutputEncoding = $prevEnc
-    $started = $false
-    foreach ($line in $wg) {
-        if ($line -match '^-{3,}') { $started = $true; continue }   # Trennlinie = ab hier Daten
-        if (-not $started) { continue }
+    # Spalten über die Positionen der Kopfzeile schneiden (Name, ID, Version, Verfügbar, Quelle; Bezeichnungen sind
+    # lokalisiert, aber je ein Wort). Früher: Trennung an 2+ Leerzeichen -> bei voll ausgenutzter Namensspalte rutschte
+    # die ID in den Namen und die ID landete als "Version" im Inventar.
+    $started = $false; $cols = $null; $prev = ''
+    foreach ($raw in $wg) {
+        $line = ("$raw" -split "`r")[-1]                              # Fortschrittsanzeige (Spinner) vor der Kopfzeile abschneiden
+        if (-not $started -and $line -match '^-{3,}\s*$') {
+            $started = $true
+            $cols = @([regex]::Matches($prev, '\S+') | ForEach-Object { $_.Index })
+            continue
+        }
+        if (-not $started) { if ($line -match '\S') { $prev = $line }; continue }
         if ($line -notmatch '\S') { continue }
-        $parts = ($line -split '\s{2,}') | Where-Object { $_ }
-        if ($parts.Count -ge 2) { Add-Item $parts[0] $parts[1] '' 'Winget' 'n/a' }
+        $f = @()
+        if ($cols -and $cols.Count -ge 3) {
+            for ($c = 0; $c -lt $cols.Count; $c++) {
+                $a = $cols[$c]; if ($a -ge $line.Length) { $f += ''; continue }
+                $b = if ($c + 1 -lt $cols.Count) { [math]::Min($cols[$c + 1], $line.Length) } else { $line.Length }
+                $f += $line.Substring($a, $b - $a).Trim()
+            }
+        } else { $f = @(($line -split '\s{2,}') | Where-Object { $_ }) }
+        if ($f.Count -lt 2 -or -not $f[0]) { continue }
+        $wName = $f[0]; $wId = $f[1]
+        $wVer  = if ($f.Count -ge 3) { $f[2] } else { '' }
+        $wAvl  = if ($f.Count -ge 5) { $f[3] } else { '' }            # mit Quelle-Spalte: Name, ID, Version, Verfügbar, Quelle
+        $script:WingetPkgs.Add([PSCustomObject]@{ Name = $wName; Id = $wId; Version = $wVer; Available = $wAvl })
+        Add-Item $wName $wVer '' 'Winget' $(if ($wId) { "winget-ID: $wId" } else { 'n/a' })
     }
 } catch {}
 
@@ -3075,6 +3154,64 @@ if (-not $kev -and (Test-Path $KevCache)) {
     Write-Host ((G "    {0} KEV-Einträge geladen." "    {0} KEV entries loaded.") -f $kevCount) -ForegroundColor DarkGray
 }
 $kevCount = if ($kev) { @($kev.vulnerabilities).Count } else { 0 }
+
+# ---------------------------------------------------------------------------
+# BSI CERT-Bund: Warnungen des Warn- und Informationsdienstes (WID) zu KEV-CVEs.
+# Quelle: offizielle CSAF-Daten des BSI, auf cvewatch.de auf die KEV-CVEs eingedampft (eine Datei, für jedes Gerät
+# gleich; es wird nichts Gerätespezifisches übertragen). Abgleich lokal über die CVE-Nummer, die das BSI selbst in
+# jede Warnung schreibt -> keine eigene Zuordnungspflege. Jede Warnung verlinkt auf das offizielle WID-Portal.
+# Format (schema 1): { schema, generated, source, advisories: { "WID-SEC-2026-1234": { t, r, d } }, cve: { "CVE-…": ["WID-SEC-…"] } }
+# ---------------------------------------------------------------------------
+$script:BsiData = $null; $script:BsiState = ''; $script:BsiDate = ''; $script:KevDe = @{}
+function Test-BsiData($d) { return ($d -and $d.schema -eq 1 -and $d.cve -and $d.advisories) }
+if ($kev -and $Bsi) {
+    Emit 'bsi' (G "[*] Lade BSI-CERT-Bund-Warnungen und deutsche KEV-Texte (cvewatch.de) ..." "[*] Loading BSI CERT-Bund advisories and German KEV texts (cvewatch.de) ...")
+    $bsiRaw = $null
+    if ($UseCache -and (Test-Path $BsiCache)) { try { $t = Get-Content $BsiCache -Raw -Encoding UTF8 | ConvertFrom-Json; if (Test-BsiData $t) { $bsiRaw = $t; $script:BsiState = 'cache' } } catch {} }
+    if (-not $bsiRaw) {
+        try {
+            $r = Invoke-WebRequest -Uri $BsiUrl -TimeoutSec 20 -UseBasicParsing
+            $txt = if ($r.RawContentStream) { [System.Text.Encoding]::UTF8.GetString($r.RawContentStream.ToArray()) } else { $r.Content }   # PS 5.1 rät sonst die Kodierung (Umlaute)
+            $t = $txt | ConvertFrom-Json
+            if (Test-BsiData $t) { $bsiRaw = $t; $script:BsiState = 'fresh'; try { $txt | Out-File $BsiCache -Encoding UTF8 } catch {} }
+            else { Write-Host (G '    BSI-Daten haben ein unbekanntes Format - übersprungen.' '    BSI data have an unknown format - skipped.') -ForegroundColor DarkYellow }
+        } catch { Write-Host ((G '    BSI-Quelle nicht erreichbar: ' '    BSI source unreachable: ') + $BsiUrl) -ForegroundColor DarkYellow }
+    }
+    if (-not $bsiRaw -and (Test-Path $BsiCache)) { try { $t = Get-Content $BsiCache -Raw -Encoding UTF8 | ConvertFrom-Json; if (Test-BsiData $t) { $bsiRaw = $t; $script:BsiState = 'stale' } } catch {} }
+    if ($bsiRaw) {
+        $script:BsiData = @{ Cve = @{}; Adv = @{} }
+        foreach ($pr in $bsiRaw.advisories.PSObject.Properties) { $script:BsiData.Adv[$pr.Name] = $pr.Value }
+        foreach ($pr in $bsiRaw.cve.PSObject.Properties) { $script:BsiData.Cve[$pr.Name.ToUpperInvariant()] = @($pr.Value) }
+        # Optional (gleiche Datei, schema 1 bleibt): deutsche Texte zu den KEV-Einträgen { "CVE-…": { n, d, a } }
+        if ($bsiRaw.PSObject.Properties['kev_de'] -and $bsiRaw.kev_de) {
+            foreach ($pr in $bsiRaw.kev_de.PSObject.Properties) { $script:KevDe[$pr.Name.ToUpperInvariant()] = $pr.Value }
+        }
+        $g = $bsiRaw.generated   # PowerShell 7 wandelt ISO-Zeitstempel selbst in DateTime um, 5.1 nicht
+        if ($g -isnot [datetime]) { try { $g = [datetime]::Parse("$g", [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AdjustToUniversal) } catch {} }
+        $script:BsiDate = if ($g -is [datetime]) { $g.ToString('yyyy-MM-dd') } else { "$g" }
+        Write-Host ((G "    {0} KEV-CVEs mit BSI-Warnung, {1} deutsche KEV-Texte, Stand {2}." "    {0} KEV CVEs with a BSI advisory, {1} German KEV texts, as of {2}.") -f $script:BsiData.Cve.Count, $script:KevDe.Count, $script:BsiDate) -ForegroundColor DarkGray
+    } else { $script:BsiState = 'none' }
+} elseif (-not $Bsi) { $script:BsiState = 'off' }
+
+# BSI-Warnungen zu einer CVE (neueste zuerst); WID-Portal-Link aus der Kennung (CSAF-ID "WID-SEC-W-…" -> Portalname "WID-SEC-…")
+function Get-BsiAdvisories([string]$Cve, [string]$Vendor = '', [string]$Product = '') {
+    if (-not $script:BsiData -or -not $Cve) { return @() }
+    $ids = $script:BsiData.Cve[$Cve.ToUpperInvariant()]; if (-not $ids) { return @() }
+    $out = foreach ($id in $ids) {
+        $a = $script:BsiData.Adv[$id]; $pn = "$id" -replace '^WID-SEC-W-', 'WID-SEC-'
+        [PSCustomObject]@{ Id = $pn; Title = "$($a.t)"; Summary = $(if ($a.PSObject.Properties['s']) { "$($a.s)" } else { '' }); Risk = "$($a.r)".ToLowerInvariant(); Date = $(if ($a.d -is [datetime]) { $a.d.ToString('yyyy-MM-dd') } else { "$($a.d)" })
+                           Url = "https://wid.cert-bund.de/portal/wid/securityadvisory?name=$([uri]::EscapeDataString($pn))" }
+    }
+    # Relevanz: Warnungen, deren Titel Hersteller oder Produkt des KEV-Eintrags nennt, zuerst (das BSI führt dieselbe CVE
+    # auch in Warnungen zu Fremdprodukten, z. B. Windows-CVEs bei "Xerox FreeFlow Print Server"); danach neueste zuerst
+    $words = @(("$Vendor $Product".ToLowerInvariant() -split '[^a-z0-9äöüß]+') | Where-Object { $_.Length -ge 3 -and $_ -notin 'and', 'the', 'for', 'inc', 'ltd', 'corp', 'llc', 'gmbh' } | Select-Object -Unique)
+    foreach ($o in $out) {
+        $t = $o.Title.ToLowerInvariant(); $hit = 0
+        foreach ($w in $words) { if ($t.Contains($w)) { $hit = 1; break } }
+        $o | Add-Member -NotePropertyName Relevant -NotePropertyValue $hit -Force
+    }
+    return @($out | Sort-Object @{ Expression = 'Relevant'; Descending = $true }, @{ Expression = 'Date'; Descending = $true })
+}
 
 #endregion
 
@@ -3421,6 +3558,7 @@ if ($ResolveVersions -and $matchedArr.Count -gt 0) {
     }
 
     # Verdikt je Treffer
+    Emit 'verdict' (G "[*] Bewerte Treffer (Versionsbereiche, Windows-Build) ..." "[*] Assessing hits (version ranges, Windows build) ...")
     $script:OsKeySeen = $false
     $rNotQueried = L 'Diese CVE wurde in diesem Lauf nicht abgefragt (Obergrenze pro Lauf erreicht).' 'This CVE was not queried in this run (per-run limit reached).'
     $rNoAnswer   = L 'Die NVD hat für diese CVE nicht geantwortet (später erneut versuchen).' 'The NVD did not answer for this CVE (try again later).'
@@ -3520,6 +3658,16 @@ if ($ResolveVersions -and $matchedArr.Count -gt 0) {
 
 #endregion
 
+# BSI-Warnungen an jeden Treffer hängen (Report + matches.json)
+$bsiHitCount = 0; $bsiAdvSet = @{}
+foreach ($m in $matchedArr) { foreach ($h in $m.Hits) {
+    $ba = @(Get-BsiAdvisories $h.CVE "$($h.Vendor)" "$($h.Product)")
+    $kd = $script:KevDe["$($h.CVE)".ToUpperInvariant()]
+    if ($kd) { $h | Add-Member -NotePropertyName KevDe -NotePropertyValue ([PSCustomObject]@{ Name = "$($kd.n)"; Desc = "$($kd.d)"; Action = "$($kd.a)" }) -Force }
+    $h | Add-Member -NotePropertyName Bsi -NotePropertyValue $ba -Force
+    if ($ba.Count -gt 0) { $bsiHitCount++; foreach ($b in $ba) { $bsiAdvSet[$b.Id] = $true } }
+} }
+
 #region ===================== EXPORT MATCHES (JSON) ==========================
 
 # Matches als JSON sichern
@@ -3592,6 +3740,87 @@ function Rg-En([string]$t) { ((($t -replace ' und ', ' and ') -replace '^alle Ve
 function Rg($t) { B "$t" (Rg-En "$t") }
 
 # --- KEV-Match-Sektion ---
+# ---------------------------------------------------------------------------
+# SO BEHEBEN: passenden winget-Befehl bzw. Update-Weg je Treffer ermitteln (nur lokal, aus dem Inventar).
+# Kein Befehl, wenn die winget-ID abgeschnitten ist ("…") oder nicht eindeutig zuordenbar: lieber keiner als ein falscher.
+# ---------------------------------------------------------------------------
+$script:FixManualRules = @(   # Produkte, die sich nicht sinnvoll per winget aktualisieren lassen
+    @{ Name = '^microsoft (365|office|project|visio|word|excel|outlook|powerpoint|publisher|access|onenote)\b'
+       Text = (L 'In einer Office-App: Datei > Konto > Updateoptionen > Jetzt aktualisieren (Click-to-Run, nicht per winget).' 'In an Office app: File > Account > Update Options > Update Now (Click-to-Run, not via winget).') }
+    @{ Name = '^microsoft edge\b'; Text = (L 'In Edge: edge://settings/help öffnen; Edge aktualisiert sich dort selbst.' 'In Edge: open edge://settings/help; Edge updates itself there.') }
+    @{ Name = '^google chrome\b';  Text = (L 'In Chrome: chrome://settings/help öffnen; Chrome aktualisiert sich dort selbst.' 'In Chrome: open chrome://settings/help; Chrome updates itself there.') }
+)
+function Get-FixInfo($m) {
+    if ($m.IsOs) {
+        return [PSCustomObject]@{ Cmd = ''; Id = ''; Available = ''
+            Text = (L 'Windows Update ausführen (Einstellungen > Windows Update) und das Gerät neu starten.' 'Run Windows Update (Settings > Windows Update) and restart the device.') }
+    }
+    $ln = "$($m.Name)".ToLowerInvariant()
+    foreach ($r in $script:FixManualRules) { if ($ln -match $r.Name) { return [PSCustomObject]@{ Cmd = ''; Id = ''; Available = ''; Text = $r.Text } } }
+    $cand = @()
+    if ($script:WingetPkgs) {
+        $cand = @($script:WingetPkgs | Where-Object { $_.Name -and $_.Name.ToLowerInvariant() -eq $ln })
+        if ($cand.Count -eq 0) {   # winget kürzt lange Namen mit "…": Präfix vergleichen (mind. 12 Zeichen, sonst zu unscharf)
+            $cand = @($script:WingetPkgs | Where-Object { $_.Name -match '…$' } | Where-Object {
+                $pre = ($_.Name -replace '…$', '').Trim().ToLowerInvariant(); $pre.Length -ge 12 -and $ln.StartsWith($pre) })
+        }
+    }
+    $ids = @($cand | Where-Object { $_.Id -and $_.Id -notmatch '…' } | Select-Object -ExpandProperty Id -Unique)
+    if ($ids.Count -eq 1) {
+        $pkg = $cand | Where-Object { $_.Id -eq $ids[0] } | Select-Object -First 1
+        return [PSCustomObject]@{ Cmd = "winget upgrade --id $($ids[0]) --exact"; Id = $ids[0]; Available = "$($pkg.Available)"; Text = $null }
+    }
+    return [PSCustomObject]@{ Cmd = ''; Id = ''; Available = ''
+        Text = (L 'Kein winget-Paket zugeordnet: über die Update-Funktion des Programms oder die Hersteller-Website aktualisieren; nicht mehr benötigte Software deinstallieren.' 'No winget package matched: update via the program''s own update function or the vendor website; uninstall software that is no longer needed.') }
+}
+function Get-FixHtml($fx) {
+    if (-not $fx) { return '' }
+    $h = "<div class='fixbox'><span class='fixlbl'>$(B 'So beheben' 'How to fix')</span>"
+    if ($fx.Cmd) {
+        $h += "<code class='fixcmd'>$(Enc $fx.Cmd)</code><button type='button' class='copybtn noprint' onclick='cwCopy(this)'>$(B 'Kopieren' 'Copy')</button>"
+        if ($fx.Available) { $h += "<span class='muted fixavl'>$(B "winget meldet verfügbare Version $($fx.Available)" "winget reports available version $($fx.Available)")</span>" }
+        $h += "<div class='fixhint muted'>$(B 'In einer Konsole ausführen; für Programme, die für alle Benutzer installiert sind, als Administrator. Meldet winget, dass das Paket anders installiert wurde, über das Programm selbst aktualisieren.' 'Run in a console; as administrator for programs installed for all users. If winget reports that the package was installed by other means, update via the program itself.')</div>"
+    } else { $h += "<span>$(V $fx.Text)</span>" }
+    return $h + '</div>'
+}
+
+# BSI-Warnungen in der CVE-Zelle: höchstens 2 anzeigen (neueste zuerst), Rest als "+n"; Titel als Hover
+$script:BsiRiskEn = @{ 'niedrig' = 'low'; 'mittel' = 'medium'; 'hoch' = 'high'; 'kritisch' = 'critical' }
+function Get-BsiHtml($h) {
+    if (-not $h.PSObject.Properties['Bsi'] -or @($h.Bsi).Count -eq 0) { return '' }
+    $all = @($h.Bsi); $x = "<div class='bsi'>"
+    foreach ($b in ($all | Select-Object -First 2)) {
+        $rk = $b.Risk; $rkEn = if ($script:BsiRiskEn.ContainsKey($rk)) { $script:BsiRiskEn[$rk] } else { $rk }
+        $cls = switch ($rk) { 'kritisch' { 'bsi-crit' } 'hoch' { 'bsi-high' } 'mittel' { 'bsi-med' } default { 'bsi-low' } }
+        $x += "<a class='bsitag $cls' href='$(Enc $b.Url)' target='_blank' rel='noopener' title='$(Enc $b.Title)'>BSI $(Enc ($b.Id -replace '^WID-SEC-', ''))"
+        if ($rk) { $x += " &middot; $(B $rk $rkEn)" }
+        $x += "</a>"
+    }
+    if ($all.Count -gt 2) { $x += "<span class='muted bsimore'>+$($all.Count - 2)</span>" }
+    return $x + '</div>'
+}
+
+# Beschreibung als Teaser (> 240 Zeichen) mit Aufklappen; $more/$less sind deutsche Labels (B erzeugt beide Sprachen)
+function Get-DescHtml([string]$Text, [string]$more, [string]$less) {
+    $dt = "$Text".Trim(); if (-not $dt) { return '' }
+    if ($dt.Length -le 240) { return "<div class='cdesc'>$(Enc $dt)</div>" }
+    $cut = $dt.Substring(0, 200); $sp = $cut.LastIndexOf(' '); if ($sp -gt 120) { $cut = $cut.Substring(0, $sp) }
+    $cut = $cut.TrimEnd(' ', ',', ';', ':', '.')
+    return "<details class='cdesc'><summary><span class='cd-short'>$(Enc $cut)&hellip;</span> <span class='cd-more'>$(B 'mehr' 'more')</span><span class='cd-less'>$(B 'weniger' 'less')</span></summary><div class='cd-full'>$(Enc $dt)</div></details>"
+}
+# BSI-Warnungen ausgeschrieben (deutscher Originaltitel des BSI, optional Kurzfassung) in der Beschreibungsspalte
+function Get-BsiDescHtml($h) {
+    if (-not $h.PSObject.Properties['Bsi'] -or @($h.Bsi).Count -eq 0) { return '' }
+    $x = "<div class='bsidesc'><div class='bsilbl'>$(B 'BSI CERT-Bund' 'BSI CERT-Bund (German)')</div>"
+    foreach ($b in (@($h.Bsi) | Select-Object -First 3)) {
+        $x += "<div class='bsiitem'><a href='$(Enc $b.Url)' target='_blank' rel='noopener'>$(Enc $b.Title)</a>"
+        if ($b.Summary) { $x += Get-DescHtml $b.Summary 'mehr' 'weniger' }
+        $x += '</div>'
+    }
+    if (@($h.Bsi).Count -gt 3) { $x += "<div class='muted bsimore'>$(B "+$(@($h.Bsi).Count - 3) weitere (siehe Kennungen links)" "+$(@($h.Bsi).Count - 3) more (see identifiers on the left)")</div>" }
+    return $x + '</div>'
+}
+
 $matchHtml = New-Object System.Text.StringBuilder
 if ($VersionResolved -and -not $NvdReachable -and $matchedArr.Count -gt 0) {
     [void]$matchHtml.Append("<div class='nvdwarn'>$(B 'Der NVD-Versionsabgleich war bei diesem Lauf nicht erreichbar (NVD 2.0 antwortet unter Last oft mit 403/503). Die Versions-Verdikte stehen daher auf „Unklar“. Mit NVD-API-Key oder einem erneuten Lauf (der Cache füllt sich schrittweise) wird das aufgelöst.' 'The NVD version check was unreachable in this run (NVD 2.0 often answers with 403/503 under load). The version verdicts are therefore "Unclear". An NVD API key or another run (the cache fills up step by step) resolves this.')</div>")
@@ -3631,81 +3860,172 @@ if ($KevSkipped) {
         [void]$matchHtml.Append("<div class='newbanner'>$(BH "<b>$newHits neue Treffer</b> seit dem letzten Lauf ($(Enc $prevDate)) - unten mit <span class='neu'>NEU</span> markiert.$(Enc $resDe)" "<b>$newHits new hits</b> since the last run ($(Enc $prevDate)) - marked <span class='neu'>NEW</span> below.$(Enc $resEn)")</div>")
     }
 
+    # Alle winget-Befehle der offenen (nicht vermutlich gepatchten) Treffer auf einen Blick
+    $fixAll = @()
     foreach ($m in $matchedArr) {
-        $ransomPill = if ($m.HasRansom)   { PillK 'pill ransom' (B 'Ransomware-Bezug' 'Ransomware use') 'Ransomware' } else { '' }
-        $overduePill= if ($m.HasOverdue)  { PillK 'pill vbad' (B 'Frist überfällig' 'Overdue') 'Frist' } else { '' }
-        $newPill    = if ($m.HasNew)      { PillK 'pill neu' (B 'NEU' 'NEW') 'NEU' } else { '' }
-        $confLabel  = switch ($m.BestRank) { 3 {'Hoch'} 2 {'Mittel'} default {'Niedrig'} }
-        $verPill = ''
-        if ($VersionResolved) {
-            if ($m.Affected) { $verPill = PillK 'pill vbad' (B 'Version betroffen' 'Version affected') 'V_Betroffen' }
-            elseif (@($m.Hits | Where-Object { $_.VersionVerdict -eq 'Vermutlich gepatcht' }).Count -gt 0) { $verPill = PillK 'pill vok' (B 'Vermutlich gepatcht' 'Probably patched') 'V_Gepatcht' }
-            else { $verPill = PillK 'pill vunk' (B 'Version unklar' 'Version unclear') 'V_Unklar' }
+        $fx = Get-FixInfo $m; $m | Add-Member -NotePropertyName Fix -NotePropertyValue $fx -Force
+        $open = (-not $VersionResolved) -or @($m.Hits | Where-Object { $_.VersionVerdict -ne 'Vermutlich gepatcht' }).Count -gt 0
+        $m | Add-Member -NotePropertyName FixOpen -NotePropertyValue $open -Force
+        if ($open -and $fx.Cmd -and $fixAll -notcontains $fx.Cmd) { $fixAll += $fx.Cmd }
+    }
+    if ($fixAll.Count -gt 0) {
+        $allCmd = $fixAll -join '; '
+        [void]$matchHtml.Append("<div class='fixbox fixall'><span class='fixlbl'>$(B "Alle offenen Treffer per winget aktualisieren ($($fixAll.Count))" "Update all open hits via winget ($($fixAll.Count))")</span><code class='fixcmd'>$(Enc $allCmd)</code><button type='button' class='copybtn noprint' onclick='cwCopy(this)'>$(B 'Kopieren' 'Copy')</button><div class='fixhint muted'>$(B 'Programme ohne winget-Paket (z. B. Office, Windows) stehen in der jeweiligen Karte.' 'Programs without a winget package (e.g. Office, Windows) are listed in their card.')</div></div>")
+    }
+    # ---------------------------------------------------------------------------
+    # TREFFERKARTEN (Design 4.2): eine Zeile pro CVE, Details per Klick; gruppiert nach Verdikt.
+    # Kopf der Karte = "Was tun" (Befehl/Weg + zusammengefasste CISA-Vorgabe) und Zähler; die lange CISA-Maßnahme
+    # steht nicht mehr in jeder Zeile (nur abweichende bzw. im Wortlaut in den Details).
+    # ---------------------------------------------------------------------------
+    $script:ActLabel = @{
+        upd = (L 'Updates nach Herstellerangaben installieren.' 'Apply updates per vendor instructions.')
+        mit = (L 'Herstellermaßnahmen anwenden; gibt es keine, das Produkt nicht mehr verwenden.' 'Apply vendor mitigations; if none are available, discontinue use of the product.')
+        bod = (L 'Herstellermaßnahmen anwenden; die CISA verweist zusätzlich auf ihre Vorgaben BOD 26-04 (für US-Bundesbehörden verbindlich).' 'Apply vendor mitigations; CISA additionally refers to its BOD 26-04 guidance (binding for US federal agencies).')
+    }
+    function Get-ActKind([string]$a) {
+        $x = "$a".ToLowerInvariant()
+        if ($x -match 'bod 2[0-9]-0[0-9]') { return 'bod' }
+        if ($x.StartsWith('apply updates per vendor instructions')) { return 'upd' }
+        if ($x -match 'mitigations' -and $x -match 'discontinue') { return 'mit' }
+        return 'other'
+    }
+    function Get-VKey($h) {
+        if (-not $VersionResolved) { return 'unc' }
+        switch ($h.VersionVerdict) { 'Betroffen' { 'aff' } 'Vermutlich gepatcht' { 'ok' } default { 'unc' } }
+    }
+    $script:RiskRank = @{ 'kritisch' = 4; 'hoch' = 3; 'mittel' = 2; 'niedrig' = 1 }
+    function Get-RiskLbl([string]$rk) { $en = if ($script:BsiRiskEn.ContainsKey($rk)) { $script:BsiRiskEn[$rk] } else { $rk }; B $rk $en }
+
+    function Get-HitRow($h, $m, [string]$cardKind) {
+        $vk = Get-VKey $h
+        $vLbl = switch ($vk) { 'aff' { B 'Betroffen' 'Affected' } 'ok' { B 'Vermutlich gepatcht' 'Probably patched' } default { if ($VersionResolved) { B 'Unklar' 'Unclear' } else { B 'Zu prüfen' 'To check' } } }
+        $open = ($vk -ne 'ok')
+        $over = ($open -and $h.FristClass -eq 'warn')
+        $due = if (-not $open) { "<span class='muted'>&ndash;</span>" } else {
+            $dc = if ($over) { if ($vk -eq 'unc') { 'due over unc' } else { 'due over' } } elseif ($h.FristClass -eq 'caution') { 'due soon' } else { 'due' }
+            "<span class='$dc'>$(V $h.FristLabel)</span>" }
+        # rechte Spalte: CVSS, Ransomware, NEU, stärkste relevante BSI-Einstufung
+        $tags = ''
+        if ($null -ne $h.CvssScore) {
+            $sc = [double]$h.CvssScore; $cc = if ($sc -ge 9) { 'k-crit' } elseif ($sc -ge 7) { 'k-high' } elseif ($sc -ge 4) { 'k-med' } else { 'k-low' }
+            $tags += "<span class='cv $cc' title='CVSS v$($h.CvssVersion) (NVD)'>$($sc.ToString('0.0', [Globalization.CultureInfo]::InvariantCulture))</span>"
         }
-        $openAttr = ''   # Treffer bewusst standardmäßig eingeklappt; Dringlichkeit zeigen die Pills im Kopf der Karte
-        [void]$matchHtml.Append("<details class='mcard'$openAttr><summary class='mhead'><div class='mname'>$(Enc $m.Name)<span class='mver'>$(Enc $m.Version)</span></div>")
-        [void]$matchHtml.Append("<div class='mmeta'>$newPill$overduePill$ransomPill$verPill<span class='pill count'>$($m.Hits.Count) CVE</span>$(PillK "conf $(Conf-Class $confLabel)" (Bmap $confLabel $script:ConfEn) 'Konfidenz')<span class='pill src'>$(Bmap $m.Source $script:SourceEn)</span></div></summary>")
-        [void]$matchHtml.Append("<table class='cve'><thead><tr><th>$(TipK 'CVE' 'CVE')</th><th>$(TipK (B 'KEV-Produkt (Hersteller)' 'KEV product (vendor)') 'KEV')</th><th>$(TipK (B 'Zuordnung & Version' 'Match & version') 'Zuordnung')</th><th>$(TipK (B 'CISA-Frist' 'CISA due date') 'Frist')</th><th>$(TipK (B 'Schwachstelle & Handlungsempfehlung' 'Vulnerability & required action') 'Schwachstelle')</th></tr></thead><tbody>")
-        # Treffer-Reihenfolge: Ransomware -> Frist -> Versions-Verdikt -> Konfidenz
-        $sortedHits = $m.Hits | Sort-Object @{E={ $_.VersionVerdict -eq 'Vermutlich gepatcht' }}, @{E={$_.Ransom};D=$true}, @{E={$_.FristRank};D=$true}, @{E={$_.VerdictRank};D=$true}, @{E={$rank[$_.Confidence]};D=$true}, @{E={ if ($null -ne $_.CvssScore) { [double]$_.CvssScore } else { -1 } };D=$true}
-        $pToggled = $false; $nPatched = @($m.Hits | Where-Object { $_.VersionVerdict -eq 'Vermutlich gepatcht' }).Count
-        foreach ($h in $sortedHits) {
-            # Treffer, die laut NVD für diesen Stand nicht betroffen sind, stehen eingeklappt hinter einer Schaltzeile (beim Drucken sichtbar)
-            $isPatched = ($h.VersionVerdict -eq 'Vermutlich gepatcht')
-            if ($isPatched -and -not $pToggled) {
-                $pToggled = $true
-                [void]$matchHtml.Append("<tr class='ptoggle' onclick='cwP(this)'><td colspan='5'><span class='ptxt' data-n='$nPatched'>&#9656; <span class='l-de'>$nPatched Treffer mit Verdikt &quot;Vermutlich gepatcht&quot; <span class='pt-on'>ausblenden</span><span class='pt-off'>anzeigen</span></span><span class='l-en'>$nPatched hits with verdict &quot;Probably patched&quot;: <span class='pt-on'>hide</span><span class='pt-off'>show</span></span></span></td></tr>")
-            }
-            $trTag = if ($isPatched) { "<tr class='phid'>" } else { '<tr>' }
-            $rp = if ($h.Ransom) { ' ' + (Pill 'dot' '' $script:Tips['Ransomware']) } else { '' }
-            $newB = if ($h.IsNew) { ' ' + (PillK 'neu' (B 'NEU' 'NEW') 'NEU') } else { '' }
-            # Versions-Block: Installiert / Betroffen (Bereiche laut NVD, passender Bereich rot) / Behoben, darunter das Verdikt samt Begründung
-            $instHtml = if ([string]::IsNullOrWhiteSpace($m.Version)) { B 'unbekannt' 'unknown' } else { Enc ([string]$m.Version) }
-            $vboxHtml = "<div class='vrow'><span class='vl'>$(TipK (B 'Installiert' 'Installed') 'Installiert')</span><span class='vx mono'>$instHtml</span></div>"
-            $hitR = @($h.MatchedRanges | Where-Object { $_ })
-            $allR = @($h.AffectedRanges | Where-Object { $_ })
-            if ($allR.Count -gt 0) {
-                $ordR  = @($hitR) + @($allR | Where-Object { $hitR -notcontains $_ })     # passende Bereiche zuerst
-                $shownR = @($ordR | Select-Object -First 4)
-                $chips = ''
-                foreach ($rt in $shownR) { $rc = if ($hitR -contains $rt) { 'rng rng-hit' } else { 'rng' }; $chips += "<span class='$rc'>$(Rg $rt)</span>" }
-                if ($ordR.Count -gt $shownR.Count) { $chips += "<span class='rng-more' title='$(Enc (($ordR | ForEach-Object { Rg-En $_ }) -join ' | '))'>+$($ordR.Count - $shownR.Count) $(B 'weitere' 'more')</span>" }
-                $vboxHtml += "<div class='vrow'><span class='vl'>$(TipK (B 'Betroffen' 'Affected') 'Betroffen')</span><span class='vx'>$chips</span></div>"
-            }
-            $fixR = @($h.FixedIn | Where-Object { $_ })
-            if ($fixR.Count -gt 0) { $vboxHtml += "<div class='vrow'><span class='vl'>$(TipK (B 'Behoben' 'Fixed') 'Behoben')</span><span class='vx'>$(Rg ($fixR -join ', '))</span></div>" }
-            $vvHtml = "<div class='vbox'>$vboxHtml</div>"
-            if ($VersionResolved) {
-                $vvClass = switch ($h.VersionVerdict) { 'Betroffen' {'vv-bad'} 'Vermutlich gepatcht' {'vv-ok'} default {'vv-unk'} }
-                $whyHtml = if ("$($h.VerdictReason)") { "<div class='vwhy'>$(V $h.VerdictReason)</div>" } else { '' }
-                $vkey = switch ($h.VersionVerdict) { 'Betroffen' {'V_Betroffen'} 'Vermutlich gepatcht' {'V_Gepatcht'} default {'V_Unklar'} }
-                $vvHtml += "<div class='vver $vvClass'>$(TipK (Bmap $h.VersionVerdict $script:VerdictEn) $vkey)</div>$whyHtml"
-            }
-            $descHtml = ''   # CISA-Kurzbeschreibung aus dem KEV-Katalog (Englisch); lange Texte als Teaser mit Aufklappen
-            if ($h.Desc) {
-                $dt = ([string]$h.Desc).Trim()
-                if ($dt.Length -gt 240) {
-                    $cut = $dt.Substring(0, 200); $sp = $cut.LastIndexOf(' '); if ($sp -gt 120) { $cut = $cut.Substring(0, $sp) }
-                    $cut = $cut.TrimEnd(' ', ',', ';', ':', '.')
-                    $descHtml = "<details class='cdesc'><summary><span class='cd-short'>$(Enc $cut)&hellip;</span> <span class='cd-more'>$(B 'mehr' 'more')</span><span class='cd-less'>$(B 'weniger' 'less')</span></summary><div class='cd-full'>$(Enc $dt)</div></details>"
-                } else { $descHtml = "<div class='cdesc'>$(Enc $dt)</div>" }
-            }
-            $sevHtml = ''   # CVSS-Basiswert + Schweregrad laut NVD (nur wenn die NVD für diese CVE abgefragt wurde)
-            if ($null -ne $h.CvssScore) {
-                $sevKey  = "$($h.CvssSeverity)".ToUpper()
-                $sevLbl  = switch ($sevKey) { 'CRITICAL' {B 'Kritisch' 'Critical'} 'HIGH' {B 'Hoch' 'High'} 'MEDIUM' {B 'Mittel' 'Medium'} 'LOW' {B 'Niedrig' 'Low'} default {B 'Unbekannt' 'Unknown'} }
-                $sevCls  = switch ($sevKey) { 'CRITICAL' {'cvs-crit'} 'HIGH' {'cvs-high'} 'MEDIUM' {'cvs-med'} default {'cvs-low'} }
-                $scoreTx = ([double]$h.CvssScore).ToString('0.0', [System.Globalization.CultureInfo]::InvariantCulture)
-                $sevHtml = "<div class='cvs $sevCls tip' tabindex='0' $(Get-TipAttr (L ("CVSS v$($h.CvssVersion) Basiswert (NVD). " + $script:Tips['CVSS'].de) ("CVSS v$($h.CvssVersion) base score (NVD). " + $script:Tips['CVSS'].en)))>CVSS $scoreTx &middot; $sevLbl</div>"
-            }
-            $dueCls = switch ($h.FristClass) { 'warn' {'due-warn'} 'caution' {'due-caution'} default {'muted'} }
-            [void]$matchHtml.Append("$trTag<td class='mono'><a href='https://nvd.nist.gov/vuln/detail/$(Enc $h.CVE)' target='_blank' rel='noopener'>$(Enc $h.CVE)</a>$rp$newB$sevHtml</td>")
-            [void]$matchHtml.Append("<td>$(Enc $h.Product) <span class='muted'>($(Enc $h.Vendor))</span></td>")
-            [void]$matchHtml.Append("<td><span class='conf $(Conf-Class $h.Confidence)'>$(Bmap $h.Confidence $script:ConfEn)</span><div class='basis'>$(Bmap $h.Basis $script:BasisEn)</div>$vvHtml</td>")
-            [void]$matchHtml.Append("<td class='mono $dueCls'>$(V $h.FristLabel)</td>")
-            [void]$matchHtml.Append("<td class='desc'><div class='vname'>$(Enc $h.Name)</div>$descHtml<div class='action'>$(Enc $h.Action)</div></td></tr>")
+        if ($h.Ransom) { $tags += "<span class='tag ransom'>Ransomware</span>" }
+        if ($h.IsNew)  { $tags += "<span class='tag neu'>$(B 'NEU' 'NEW')</span>" }
+        $bs = if ($h.PSObject.Properties['Bsi']) { @($h.Bsi) } else { @() }
+        if ($bs.Count -gt 0) {
+            $tb = @($bs | Where-Object { $_.Relevant }) | Select-Object -First 1; if (-not $tb) { $tb = $bs[0] }
+            $tags += "<span class='tag bsit r-$(Enc $tb.Risk)' title='$(Enc $tb.Title)'>BSI $(Get-RiskLbl $tb.Risk)</span>"
         }
-        [void]$matchHtml.Append('</tbody></table></details>')
+        $kd = if ($h.PSObject.Properties['KevDe']) { $h.KevDe } else { $null }
+        $nm = if ($kd -and $kd.Name) { BH "<span title='$(Enc $h.Name)'>$(Enc $kd.Name)</span>" (Enc $h.Name) } else { Enc $h.Name }
+        $prod = if ("$($h.Name)".ToLowerInvariant().Contains("$($h.Product)".ToLowerInvariant())) { '' } else { "<span class='c-prod muted'>$(Enc $h.Product)</span>" }
+
+        # --- Details ---
+        $d = "<div class='det'><div class='dcol'>"
+        $instHtml = if ([string]::IsNullOrWhiteSpace($m.Version)) { B 'unbekannt' 'unknown' } else { Enc ([string]$m.Version) }
+        $d += "<div class='dsec'><div class='dh'>$(B 'Versionsprüfung' 'Version check')</div><dl class='hkv'><dt>$(B 'Installiert' 'Installed')</dt><dd class='mono'>$instHtml</dd>"
+        $hitR = @($h.MatchedRanges | Where-Object { $_ }); $allR = @($h.AffectedRanges | Where-Object { $_ })
+        if ($allR.Count -gt 0) {
+            $ordR = @($hitR) + @($allR | Where-Object { $hitR -notcontains $_ }); $shownR = @($ordR | Select-Object -First 4); $chips = ''
+            foreach ($rt in $shownR) { $rc = if ($hitR -contains $rt) { 'rng rng-hit' } else { 'rng' }; $chips += "<span class='$rc'>$(Rg $rt)</span>" }
+            if ($ordR.Count -gt $shownR.Count) { $chips += "<span class='rng-more' title='$(Enc (($ordR | ForEach-Object { Rg-En $_ }) -join ' | '))'>+$($ordR.Count - $shownR.Count) $(B 'weitere' 'more')</span>" }
+            $d += "<dt>$(B 'Betroffen' 'Affected')</dt><dd>$chips</dd>"
+        }
+        $fixR = @($h.FixedIn | Where-Object { $_ })
+        if ($fixR.Count -gt 0) { $d += "<dt>$(B 'Behoben' 'Fixed')</dt><dd class='mono'>$(Rg ($fixR -join ', '))</dd>" }
+        $d += "<dt>$(B 'Zuordnung' 'Match')</dt><dd><span class='conf $(Conf-Class $h.Confidence)'>$(Bmap $h.Confidence $script:ConfEn)</span> <span class='muted'>$(Bmap $h.Basis $script:BasisEn)</span></dd></dl>"
+        if ("$($h.VerdictReason)") { $d += "<p class='why'>$(V $h.VerdictReason)</p>" }
+        $d += '</div>'
+        # Maßnahme: abweichend von der Karte -> sichtbar; sonst nur im Wortlaut (eingeklappt)
+        $ak = Get-ActKind $h.Action
+        $actDe = if ($kd -and $kd.Action) { $kd.Action } else { $h.Action }
+        if ($ak -ne $cardKind -or $ak -eq 'other') {
+            $d += "<div class='dsec'><div class='dh'>$(B 'Maßnahme (CISA)' 'Required action (CISA)')</div><p class='l-de'>$(Enc $actDe)</p><p class='l-en'>$(Enc $h.Action)</p></div>"
+        } elseif ("$($h.Action)".Length -gt 90) {
+            $d += "<div class='dsec'><details class='full'><summary>$(B 'CISA-Maßnahme im Wortlaut' 'CISA action in full')</summary><p class='l-de'>$(Enc $actDe)</p><p class='l-en'>$(Enc $h.Action)</p></details></div>"
+        }
+        $d += "</div><div class='dcol'>"
+        $d += "<div class='dsec'><div class='dh'>$(B 'Beschreibung (CISA)' 'Description (CISA)')</div>"
+        if ($kd -and $kd.Desc) { $d += "<p class='l-de' title='$(Enc $h.Desc)'>$(Enc $kd.Desc)</p><p class='l-en'>$(Enc $h.Desc)</p><p class='src l-de'>Maschinelle Übersetzung (LUMO, cvewatch.de) &ndash; Original beim Überfahren</p>" }
+        else { $d += "<p>$(Enc $h.Desc)</p>" }
+        $d += '</div>'
+        if ($bs.Count -gt 0) {
+            $d += "<div class='dsec'><div class='dh'>BSI CERT-Bund$(B '' ' (German)')</div>"
+            foreach ($b in $bs) {
+                $rel = [bool]$b.Relevant
+                $d += "<div class='bsi-it$(if (-not $rel) { ' other' })'><a href='$(Enc $b.Url)' target='_blank' rel='noopener'><span class='bsi-id'>$(Enc ($b.Id -replace '^WID-SEC-', ''))</span> $(Enc $b.Title)</a> <span class='tag bsit r-$(Enc $b.Risk)'>$(Get-RiskLbl $b.Risk)</span>"
+                if (-not $rel) { $d += "<div class='muted small'>$(B 'Warnung zu einem anderen Produkt, das dieselbe Schwachstelle enthält.' 'Advisory for another product that contains the same vulnerability.')</div>" }
+                if ($b.Summary) { $d += "<p class='sum'>$(Enc $b.Summary)</p>" }
+                $d += '</div>'
+            }
+            $d += '</div>'
+        }
+        $d += "</div><div class='dlinks'><a href='https://nvd.nist.gov/vuln/detail/$(Enc $h.CVE)' target='_blank' rel='noopener'>NVD</a> &middot; <a href='https://www.cisa.gov/known-exploited-vulnerabilities-catalog?search_api_fulltext=$(Enc $h.CVE)' target='_blank' rel='noopener'>CISA KEV</a> &middot; <span class='muted'>$(B 'im KEV seit' 'in KEV since') $(Enc $h.Added)</span></div></div>"
+
+        $flags = (@($vk, $(if ($over) { 'over' }), $(if ($h.Ransom -and $open) { 'ransom' })) | Where-Object { $_ }) -join ' '
+        return "<details class='hit' data-f='$flags'><summary class='hr'><span class='c-cve mono'>$(Enc $h.CVE)</span><span class='c-name'><span class='nm'>$nm</span>$prod</span><span class='c-ver'><span class='vb v-$vk'>$vLbl</span></span><span class='c-due'>$due</span><span class='c-tags'>$tags</span><span class='chev'>&rsaquo;</span></summary>$d</details>"
+    }
+
+    # Filterleiste (bleibt beim Scrollen sichtbar)
+    [void]$matchHtml.Append("<div class='hfilters noprint'><span class='muted small'>$(B 'Anzeigen:' 'Show:')</span><button type='button' class='hf on' data-f='all' onclick='cwF(this)'>$(B 'Alle' 'All')</button><button type='button' class='hf' data-f='aff' onclick='cwF(this)'>$(B 'Nur betroffen' 'Affected only')</button><button type='button' class='hf' data-f='over' onclick='cwF(this)'>$(B 'Nur überfällig' 'Overdue only')</button><button type='button' class='hf' data-f='ransom' onclick='cwF(this)'>Ransomware</button><span class='hsp'></span><button type='button' class='hf' onclick='cwX(true)'>$(B 'Alle Details auf' 'Expand all')</button><button type='button' class='hf' onclick='cwX(false)'>$(B 'zu' 'collapse')</button></div>")
+
+    foreach ($m in $matchedArr) {
+        $grp = @{ aff = @(); unc = @(); ok = @() }
+        foreach ($h in $m.Hits) { $grp[(Get-VKey $h)] += $h }
+        $openHits = @($grp.aff) + @($grp.unc)
+        $kinds = @{}; foreach ($h in $(if ($openHits.Count) { $openHits } else { @($m.Hits) })) { $k = Get-ActKind $h.Action; $kinds[$k] = 1 + [int]$kinds[$k] }
+        $cardKind = if ($kinds.Count) { ($kinds.GetEnumerator() | Sort-Object Value -Descending | Select-Object -First 1).Key } else { 'upd' }
+        $nOver = @($openHits | Where-Object { $_.FristClass -eq 'warn' }).Count
+        $nOverUnc = @($grp.unc | Where-Object { $_.FristClass -eq 'warn' }).Count
+        $ransom = @($openHits | Where-Object { $_.Ransom }).Count -gt 0
+        $maxRisk = 0; foreach ($h in $openHits) { if ($h.PSObject.Properties['Bsi']) { foreach ($b in @($h.Bsi)) { if ($b.Relevant -and $script:RiskRank[$b.Risk] -gt $maxRisk) { $maxRisk = $script:RiskRank[$b.Risk] } } } }
+        $rkTop = ($script:RiskRank.GetEnumerator() | Where-Object { $_.Value -eq $maxRisk } | Select-Object -First 1).Key
+        $state = if ($grp.aff.Count) { 'aff' } elseif ($grp.unc.Count) { 'unc' } else { 'ok' }
+
+        $pills = ''
+        if ($m.HasNew) { $pills += "<span class='pill2 p-new'>$(B 'NEU' 'NEW')</span>" }
+        if ($grp.aff.Count) { $pills += "<span class='pill2 p-aff'>$(B "$($grp.aff.Count) betroffen" "$($grp.aff.Count) affected")</span>" }
+        if ($nOver) {
+            $xDe = if ($nOverUnc) { " &middot; davon $nOverUnc unklar" } else { '' }; $xEn = if ($nOverUnc) { " &middot; $nOverUnc of them unclear" } else { '' }
+            $pills += "<span class='pill2 p-over'>$(BH "$nOver überfällig$xDe" "$nOver overdue$xEn")</span>"
+        }
+        if ($ransom) { $pills += "<span class='pill2 p-ransom'>Ransomware</span>" }
+        if ($rkTop) { $pills += "<span class='pill2 p-bsi'>BSI $(Get-RiskLbl $rkTop)</span>" }
+        if (-not $pills) { $pills = "<span class='pill2 p-ok'>$(B 'vermutlich gepatcht' 'probably patched')</span>" }
+
+        $openAttr = if ($state -eq 'aff') { ' open' } else { '' }
+        [void]$matchHtml.Append("<details class='hcard st-$state'$openAttr><summary class='hch'><span class='chev'>&rsaquo;</span><span class='hct'><span class='hcn'>$(Enc $m.Name)</span><span class='hcv mono'>$(Enc $m.Version)</span><span class='hcs muted'>$(Bmap $m.Source $script:SourceEn)</span></span><span class='hcp'>$pills</span></summary><div class='hcb'>")
+        # Was tun
+        [void]$matchHtml.Append("<div class='hdo'><div class='hdo-l'><div class='dh'>$(B 'Was tun' 'What to do')</div>")
+        if ($openHits.Count -gt 0 -and $m.Fix) {
+            if ($m.Fix.Cmd) {
+                [void]$matchHtml.Append("<div class='cmd'><code class='fixcmd'>$(Enc $m.Fix.Cmd)</code><button type='button' class='copybtn noprint' onclick='cwCopy(this)'>$(B 'Kopieren' 'Copy')</button>$(if ($m.Fix.Available) { "<span class='muted small'>$(B "verfügbar: $($m.Fix.Available)" "available: $($m.Fix.Available)")</span>" })</div>")
+            } else { [void]$matchHtml.Append("<p>$(V $m.Fix.Text)</p>") }
+        } elseif ($openHits.Count -eq 0) {
+            [void]$matchHtml.Append("<p>$(B 'Nichts zu tun: Laut NVD-Versionsabgleich liegt die installierte Version außerhalb aller betroffenen Bereiche. Die Treffer sind zur Nachweisführung aufgeführt.' 'Nothing to do: according to the NVD version check, the installed version is outside all affected ranges. The hits are listed for documentation.')</p>")
+        }
+        if ($openHits.Count -gt 0 -and $script:ActLabel.ContainsKey($cardKind)) { [void]$matchHtml.Append("<p class='muted small'>$(B 'Vorgabe der CISA für die offenen Treffer:' 'CISA requirement for the open hits:') $(V $script:ActLabel[$cardKind])</p>") }
+        [void]$matchHtml.Append("</div><div class='hdo-r'>")
+        foreach ($c in @(@('aff', 't-aff', 'betroffen', 'affected'), @('unc', 't-unc', $(if ($VersionResolved) { 'unklar' } else { 'zu prüfen' }), $(if ($VersionResolved) { 'unclear' } else { 'to check' })), @('ok', 't-ok', 'vermutlich gepatcht', 'probably patched'))) {
+            $n = $grp[$c[0]].Count
+            [void]$matchHtml.Append("<div class='cnt$(if (-not $n) { ' zero' })'><b class='$($c[1])'>$n</b>$(B $c[2] $c[3])</div>")
+        }
+        [void]$matchHtml.Append("</div></div>")
+        [void]$matchHtml.Append("<div class='hthead'><span>CVE</span><span>$(B 'Schwachstelle' 'Vulnerability')</span><span>$(B 'Ergebnis' 'Result')</span><span>$(B 'CISA-Frist' 'CISA due')</span><span class='r'>CVSS &middot; BSI</span><span></span></div>")
+        $gdef = @(
+            @{ K = 'aff'; T = (L 'Betroffen' 'Affected'); H = (L 'Deine Version liegt im betroffenen Bereich.' 'Your version is within the affected range.'); O = $true }
+            @{ K = 'unc'; T = $(if ($VersionResolved) { L 'Unklar' 'Unclear' } else { L 'Zu prüfen' 'To check' }); H = $(if ($VersionResolved) { L 'Die NVD liefert keine eindeutige Versionsgrenze - bitte prüfen.' 'The NVD gives no clear version boundary - please check.' } else { L 'Ohne NVD-Versionsabgleich: installierte Version prüfen.' 'Without NVD version check: check the installed version.' }); O = $true }
+            @{ K = 'ok';  T = (L 'Vermutlich gepatcht' 'Probably patched'); H = (L 'Deine Version liegt außerhalb der betroffenen Bereiche. Zur Nachweisführung aufgeführt.' 'Your version is outside the affected ranges. Listed for documentation.'); O = $false }
+        )
+        foreach ($g in $gdef) {
+            $list = @($grp[$g.K]); if ($list.Count -eq 0) { continue }
+            $list = $list | Sort-Object @{E={$_.Ransom};D=$true}, @{E={$_.FristRank};D=$true}, @{E={ "$($_.Due)" }}, @{E={ if ($null -ne $_.CvssScore) { [double]$_.CvssScore } else { -1 } };D=$true}, @{E={$rank[$_.Confidence]};D=$true}
+            [void]$matchHtml.Append("<details class='hgrp g-$($g.K)'$(if ($g.O) { ' open' })><summary class='hgh'><span class='chev'>&rsaquo;</span><span class='hgt'>$(V $g.T) <span class='hgn'>$($list.Count)</span></span><span class='muted small'>$(V $g.H)</span></summary>")
+            foreach ($h in $list) { [void]$matchHtml.Append((Get-HitRow $h $m $cardKind)) }
+            [void]$matchHtml.Append('</details>')
+        }
+        [void]$matchHtml.Append('</div></details>')
     }
 }
 
@@ -3829,6 +4149,7 @@ if (-not $KevSkipped) {
         if ($VersionResolved) { $connList.Add((L 'NIST NVD (nvd.nist.gov): Sammelabruf der Daten aller KEV-CVEs (für jedes Gerät gleich), Einzelabfragen nur per CVE-Kennung, keine Inventardaten' 'NIST NVD (nvd.nist.gov): bulk download of the data of all KEV CVEs (same for every device), individual requests only by CVE identifier, no inventory data')) }
     }
 }
+if ($script:BsiState -eq 'fresh') { $bh = ([uri]$BsiUrl).Host; $connList.Add((L "$($bh): Abruf der BSI-CERT-Bund-Zuordnung und der deutschen KEV-Texte (Opt-in -Bsi; für jedes Gerät gleich, keine Inventardaten)" "$($bh): download of the BSI CERT-Bund mapping and the German KEV texts (opt-in -Bsi; same for every device, no inventory data)")) }
 $ipHosts = (@($OutgoingIPSources | ForEach-Object { ([uri]$_).Host })) -join ' / '
 if ($PublicIP) { $connList.Add((L "IP-Dienst ($ipHosts): Ermittlung der öffentlichen IP (Opt-in)" "IP service ($ipHosts): determining the public IP (opt-in)")) }
 if ($Latency)  { $connList.Add((L "Ping an $($PingTargets -join ' / ') (Opt-in)" "Ping to $($PingTargets -join ' / ') (opt-in)")) }
@@ -3840,7 +4161,7 @@ $privacyHtml = New-Object System.Text.StringBuilder
 if ($connList.Count -eq 0) { [void]$privacyHtml.Append("<li>$(B 'keine' 'none')</li>") }
 foreach ($cn in $connList) { [void]$privacyHtml.Append("<li>$(V $cn)</li>") }
 [void]$privacyHtml.Append("</ul><p>$(B 'Der Bericht selbst lädt keine externen Inhalte (keine Schriften, Skripte oder Bilder von Dritten) und enthält keine Telemetrie. Weitere Informationen:' 'The report itself loads no external content (no fonts, scripts or images from third parties) and contains no telemetry. More information:') <a href='$PrivacyUrl' target='_blank' rel='noopener noreferrer'>$(B 'Datenschutzerklärung auf crusadersoft.com' 'Privacy policy on crusadersoft.com')</a></p>")
-[void]$privacyHtml.Append("<p class='nvd-attr'>This product uses data from the NVD API but is not endorsed or certified by the NVD. $(BH '' '')<span class='l-de'>(Dieses Produkt nutzt Daten der NVD-API, ist aber von der NVD weder empfohlen noch zertifiziert.)</span> Known Exploited Vulnerabilities Catalog: CISA (cisa.gov).</p></section>")
+[void]$privacyHtml.Append("<p class='nvd-attr'>This product uses data from the NVD API but is not endorsed or certified by the NVD. $(BH '' '')<span class='l-de'>(Dieses Produkt nutzt Daten der NVD-API, ist aber von der NVD weder empfohlen noch zertifiziert.)</span> Known Exploited Vulnerabilities Catalog: CISA (cisa.gov).$(if ($script:BsiData) { ' ' + (B "Warnungen: BSI CERT-Bund, Warn- und Informationsdienst (wid.cert-bund.de), aufbereitet von cvewatch.de, Stand $($script:BsiDate)." "Advisories: BSI CERT-Bund, Warning and Information Service (wid.cert-bund.de), prepared by cvewatch.de, as of $($script:BsiDate).") })$(if ($script:KevDe.Count -gt 0) { ' ' + (B 'Deutsche KEV-Texte: maschinelle Übersetzung (LUMO, cvewatch.de); maßgeblich ist das englische CISA-Original.' 'German KEV texts: machine translation (LUMO, cvewatch.de); the English CISA original is authoritative.') })</p></section>")
 
 # --- Bedienleiste und Leseanleitung (Knöpfe nutzen nur window.print() bzw. details.open, kein Netzwerk) ---
 # Der Report enthält beide Sprachen; der Knopf "Deutsch / English" blendet eine davon aus (Startsprache = Sprache des Laufs).
@@ -3910,6 +4231,16 @@ function hide(e){ var t=e.target.closest ? e.target.closest('.tip') : null; if(t
 document.addEventListener('mouseover',show); document.addEventListener('mouseout',hide); document.addEventListener('focusin',show); document.addEventListener('focusout',hide);
 })();
 function cwP(r){ var t=r.closest('table'); t.classList.toggle('showp'); }
+function cwF(btn){ document.querySelectorAll('.hf[data-f]').forEach(function(x){ x.classList.toggle('on', x===btn); }); var f=btn.getAttribute('data-f');
+  document.querySelectorAll('.hit').forEach(function(h){ var fl=' '+h.getAttribute('data-f')+' '; h.classList.toggle('hidden', f!=='all' && fl.indexOf(' '+f+' ')<0); });
+  document.querySelectorAll('.hgrp').forEach(function(g){ var vis=g.querySelectorAll('.hit:not(.hidden)').length; g.classList.toggle('hidden', vis===0); if(f!=='all' && vis>0) g.open=true; });
+  document.querySelectorAll('.hcard').forEach(function(c){ var vis=c.querySelectorAll('.hit:not(.hidden)').length; c.classList.toggle('hidden', vis===0); if(f!=='all' && vis>0) c.open=true; }); }
+function cwX(o){ document.querySelectorAll('.hcard,.hgrp,.hit').forEach(function(d){ if(!d.classList.contains('hidden')) d.open=o; }); }
+window.addEventListener('beforeprint', function(){ document.querySelectorAll('.hcard,.hgrp').forEach(function(d){ if(!d.open){ d.setAttribute('data-pc','1'); d.open=true; } }); });
+window.addEventListener('afterprint', function(){ document.querySelectorAll('[data-pc]').forEach(function(d){ d.open=false; d.removeAttribute('data-pc'); }); });
+function cwCopy(b){ var c=b.parentNode.querySelector('.fixcmd'); if(!c) return; var t=c.textContent, done=function(){ var o=b.innerHTML; b.textContent=(cwLangNow()==='de')?'Kopiert':'Copied'; setTimeout(function(){ b.innerHTML=o; },1500); };
+  if(navigator.clipboard && window.isSecureContext){ navigator.clipboard.writeText(t).then(done, function(){ cwCopyOld(t); done(); }); } else { cwCopyOld(t); done(); } }
+function cwCopyOld(t){ var a=document.createElement('textarea'); a.value=t; a.style.position='fixed'; a.style.opacity='0'; document.body.appendChild(a); a.select(); try{ document.execCommand('copy'); }catch(e){} document.body.removeChild(a); }
 function cwInv(){
   var qEl=document.getElementById('invq'); if(!qEl){ return; }
   var de=(cwLangNow()==='de'), of=de?' von ':' of ';
@@ -4097,6 +4428,11 @@ if ("$SecureBoot" -eq 'inaktiv') {
     Add-Finding 'Hoch' 'Plattform' (L 'Secure Boot im UEFI aktivieren' 'Enable Secure Boot in the UEFI') `
         (L 'Secure Boot ist ausgeschaltet; manipulierte Bootloader und Bootkits werden nicht abgewehrt. (Bei Legacy-BIOS-Installation ist zuvor die Umstellung auf UEFI/GPT nötig.)' 'Secure Boot is switched off; manipulated boot loaders and bootkits are not blocked. (With a legacy BIOS installation, a conversion to UEFI/GPT is required first.)') 'mittel' 'sec-posture'
 } elseif ("$SecureBoot" -eq 'aktiv') { Add-Good 'Secure Boot ist aktiv' 'Secure Boot is active' }
+elseif ("$SecureBoot" -match '^n/a') {
+    # Ohne Adminrechte liefert Confirm-SecureBootUEFI keinen Wert -> sonst verschwände ein möglicher Hoch-Befund stillschweigend
+    if ("$AdminState" -match '^nein') { Add-Note 'Der Secure-Boot-Status war nicht prüfbar (dafür sind Administratorrechte nötig). Ein ausgeschaltetes Secure Boot wäre ein Befund der Stufe Hoch.' 'The Secure Boot status could not be checked (administrator rights are required). Secure Boot being switched off would be a high-severity finding.' }
+    else { Add-Note 'Der Secure-Boot-Status war nicht ermittelbar, vermutlich eine Legacy-BIOS-Installation ohne UEFI. Dann ist Secure Boot nicht verfügbar; die Umstellung auf UEFI/GPT prüfen.' 'The Secure Boot status could not be determined, probably a legacy BIOS installation without UEFI. Secure Boot is then not available; check a conversion to UEFI/GPT.' }
+}
 
 # --- Endpoint-Schutz ---
 if ("$AVState" -match '^keine registriert') {
@@ -4242,7 +4578,19 @@ if (-not $KevSkipped) {
 # <<< ABDECKUNG-NOTES
 if ($RunAsSystem) { Add-Note 'Der Scan lief als SYSTEM: Software, die nur für einzelne Benutzer installiert ist, wird nur für gerade angemeldete Benutzer erfasst; winget-Daten fehlen.' 'The scan ran as SYSTEM: software installed only for individual users is included only for users who are currently signed in; winget data are missing.' }
 if ($script:InvOtherUsers.Count -gt 0) { Add-Note "Zusätzlich erfasst: nur für einzelne Benutzer installierte Software von $($script:InvOtherUsers -join ', ')." "Also included: software installed only for individual users of $($script:InvOtherUsers -join ', ')." }
-if ("$AdminState" -match '^nein') { Add-Note 'Der Scan lief ohne Administratorrechte: BitLocker-Status, Defender-Ausschlüsse und SSD-Gesundheitswerte sind nur eingeschränkt prüfbar.' 'The scan ran without administrator rights: BitLocker status, Defender exclusions and SSD health values can only be checked to a limited extent.' }
+if ("$AdminState" -match '^nein') { Add-Note 'UNVOLLSTÄNDIG: Der Scan lief ohne Administratorrechte. Secure Boot, BitLocker-Status, Defender-Ausschlüsse und SSD-Gesundheitswerte sind nicht oder nur eingeschränkt prüfbar; Befunde dazu können fehlen. Für einen vollständigen Bericht als Administrator ausführen.' 'INCOMPLETE: the scan ran without administrator rights. Secure Boot, BitLocker status, Defender exclusions and SSD health values cannot be checked or only to a limited extent; findings on them may be missing. Run as administrator for a complete report.' }
+switch ($script:BsiState) {
+    'off'   { if ($kev) { Add-Note 'BSI-CERT-Bund-Warnungen zu den Treffern sind nicht eingeschaltet (Opt-in: GUI-Haken „BSI-Warnungen“ bzw. -Bsi). Das BSI veröffentlicht keine Übersicht „CVE → Warnung“; die Zuordnung wird deshalb auf cvewatch.de aus den offiziellen BSI-Daten aufbereitet und für jedes Gerät gleich geladen. Es werden keine Gerätedaten übertragen, cvewatch.de sieht nur die IP-Adresse.' 'BSI CERT-Bund advisories for the hits are not switched on (opt-in: GUI box "BSI advisories" or -Bsi). The BSI publishes no "CVE → advisory" index; the mapping is therefore prepared on cvewatch.de from the official BSI data and downloaded identically for every device. No device data is transmitted, cvewatch.de only sees the IP address.' } }
+    'none'  { Add-Note 'Die BSI-CERT-Bund-Warnungen waren nicht abrufbar; die Treffer zeigen daher keine BSI-Einstufung.' 'The BSI CERT-Bund advisories could not be retrieved; the hits therefore show no BSI rating.' }
+    'stale' { Add-Note "Die BSI-CERT-Bund-Warnungen stammen aus dem lokalen Zwischenspeicher (Stand $($script:BsiDate)), weil die Quelle nicht erreichbar war." "The BSI CERT-Bund advisories come from the local cache (as of $($script:BsiDate)) because the source was unreachable." }
+}
+if ($script:KevDe.Count -gt 0 -and $matchedArr.Count -gt 0) {
+    Add-Note "Deutsche KEV-Texte (Name, Beschreibung, erforderliche Maßnahme): maschinelle Übersetzung der CISA-Texte (LUMO, cvewatch.de), Stand $($script:BsiDate). Maßgeblich ist das englische Original der CISA; es erscheint beim Überfahren des Textes und in der englischen Ansicht." "German KEV texts (name, description, required action): machine translation of the CISA texts (LUMO, cvewatch.de), as of $($script:BsiDate). The English CISA original is authoritative; it is shown on hover and in the English view."
+}
+if ($script:BsiData -and $matchedArr.Count -gt 0) {
+    $bsiTotal = @($matchedArr | ForEach-Object { $_.Hits }).Count
+    Add-Note "BSI CERT-Bund: $bsiHitCount von $bsiTotal KEV-Treffern haben eine BSI-Warnung ($($bsiAdvSet.Count) Warnungen, Stand $($script:BsiDate)); fehlt sie, hat das BSI zu dieser CVE keine Warnung veröffentlicht." "BSI CERT-Bund: $bsiHitCount of $bsiTotal KEV hits have a BSI advisory ($($bsiAdvSet.Count) advisories, as of $($script:BsiDate)); where it is missing, the BSI has not published an advisory for this CVE."
+}
 Add-Note 'Betrachtet wurde ausschließlich dieses eine Gerät. Aussagen über Netzwerk oder weitere Geräte sind nicht möglich.' 'Only this one device was examined. No statements about the network or other devices are possible.'
 Add-Note 'Die Zuordnung von Software zu KEV-Einträgen beruht auf Namen und Herstellern (Fehlzuordnungen möglich); "bestätigt betroffen" gilt nur nach NVD-Versionsprüfung.' 'The matching of software to KEV entries is based on names and vendors (mismatches possible); "confirmed affected" only applies after the NVD version check.'
 
@@ -4255,6 +4603,58 @@ $cI = @($sorted | Where-Object { $_.Severity -eq 'Hinweis' }).Count
 if     ($cK -gt 0) { $ragCls = 'rag-red';   $ragTxt = L 'Handlungsbedarf: sofort' 'Action required: immediately' }
 elseif ($cH -gt 0) { $ragCls = 'rag-amber'; $ragTxt = L 'Handlungsbedarf: zeitnah' 'Action required: soon' }
 else               { $ragCls = 'rag-green'; $ragTxt = if (($cM + $cI) -gt 0) { L 'Unauffällig, mit Empfehlungen' 'Inconspicuous, with recommendations' } else { L 'Unauffällig' 'Inconspicuous' } }
+# Ohne Adminrechte fehlen ggf. Befunde: Ampel ausdrücklich als unvollständig kennzeichnen (auch in summary.json)
+if ("$AdminState" -match '^nein') { $ragTxt = L "$($ragTxt.de) (unvollständig, ohne Administratorrechte)" "$($ragTxt.en) (incomplete, without administrator rights)" }
+# ---------------------------------------------------------------------------
+# VERGLEICH MIT DEM LETZTEN SCAN: Management-Befunde gegen die letzte summary.json dieses Geräts.
+# Bevorzugt einen Lauf mit gleichem Admin-Status (sonst wären z. B. BitLocker/Secure Boot fälschlich "erledigt").
+# Schlüssel: Bereich + deutscher Titel ("key", ab 4.2); ältere summary.json ohne key werden über den Titel in
+# beiden Sprachen zugeordnet. Rein lokal.
+# ---------------------------------------------------------------------------
+$script:Delta = $null
+try {
+    $isAdminRun = [bool]("$AdminState" -match '^ja')
+    $prevRuns = @(Get-ChildItem -Path $HostDir -Filter "${HostName}_*.summary.json" -File -EA SilentlyContinue | ForEach-Object {
+        $f = $_
+        try {
+            $j = Get-Content $f.FullName -Raw -Encoding UTF8 | ConvertFrom-Json
+            $dt = $null; try { $dt = [datetime]::ParseExact("$($j.date)", 'yyyy-MM-dd HH:mm', [Globalization.CultureInfo]::InvariantCulture) } catch { $dt = $f.LastWriteTime }
+            [PSCustomObject]@{ Json = $j; Date = $dt; Admin = [bool]$j.admin }
+        } catch {}
+    } | Where-Object { $_ } | Sort-Object Date -Descending)
+    $prevRun = @($prevRuns | Where-Object { $_.Admin -eq $isAdminRun }) | Select-Object -First 1
+    $adminMismatch = $false
+    if (-not $prevRun -and $prevRuns.Count -gt 0) { $prevRun = $prevRuns[0]; $adminMismatch = $true }
+    if ($prevRun) {
+        $sevRank = @{ 'critical' = 4; 'high' = 3; 'medium' = 2; 'info' = 1 }
+        $sevKeyOf = @{ 'Kritisch' = 'critical'; 'Hoch' = 'high'; 'Mittel' = 'medium'; 'Hinweis' = 'info' }
+        $cur = @($sorted | ForEach-Object {
+            [PSCustomObject]@{ Key = "$($_.Area)|$(LT2 $_.Title 'de')"; Area = $_.Area; De = (LT2 $_.Title 'de'); En = (LT2 $_.Title 'en'); Sev = $sevKeyOf[$_.Severity]; Title = $_.Title; Used = $false } })
+        $old = @($prevRun.Json.findings | ForEach-Object { [PSCustomObject]@{ Key = "$($_.key)"; Title = "$($_.title)"; Sev = "$($_.severity_key)"; Area = "$($_.area)"; Used = $false } })
+        $areaDe = @{}; foreach ($k in $script:AreaEn.Keys) { $areaDe[$script:AreaEn[$k]] = $k; $areaDe[$k] = $k }
+        $same = @(); $changed = @(); $resolved = @(); $new = @()
+        foreach ($o in $old) {
+            $c = $cur | Where-Object { -not $_.Used -and (($o.Key -and $_.Key -eq $o.Key) -or (-not $o.Key -and ($_.De -eq $o.Title -or $_.En -eq $o.Title))) } | Select-Object -First 1
+            if ($c) { $c.Used = $true; $o.Used = $true
+                if ($sevRank[$c.Sev] -ne $sevRank[$o.Sev]) { $changed += [PSCustomObject]@{ Title = $c.Title; From = $o.Sev; To = $c.Sev } } else { $same += $c } }
+        }
+        $resolvedRaw = @($old | Where-Object { -not $_.Used }); $newRaw = @($cur | Where-Object { -not $_.Used })
+        # Gleicher Bereich, genau ein alter und ein neuer Befund (z. B. "Speicher freigeben" -> "Speicher im Blick behalten"): als Änderung werten
+        foreach ($o in $resolvedRaw) {
+            $oArea = if ($o.Key) { ($o.Key -split '\|')[0] } elseif ($areaDe.ContainsKey($o.Area)) { $areaDe[$o.Area] } else { $o.Area }
+            $oSame = @($resolvedRaw | Where-Object { $a2 = if ($_.Key) { ($_.Key -split '\|')[0] } elseif ($areaDe.ContainsKey($_.Area)) { $areaDe[$_.Area] } else { $_.Area }; $a2 -eq $oArea })
+            $nSame = @($newRaw | Where-Object { $_.Area -eq $oArea -and -not $_.Used })
+            if ($oSame.Count -eq 1 -and $nSame.Count -eq 1) { $nSame[0].Used = $true; $o.Used = $true
+                $changed += [PSCustomObject]@{ Title = $nSame[0].Title; From = $o.Sev; To = $nSame[0].Sev; OldTitle = $o.Title } }
+        }
+        $resolved = @($resolvedRaw | Where-Object { -not $_.Used }); $new = @($newRaw | Where-Object { -not $_.Used })
+        $script:Delta = [PSCustomObject]@{ Since = $prevRun.Date; AdminMismatch = $adminMismatch; PrevAdmin = $prevRun.Admin
+            Resolved = $resolved; New = $new; Changed = $changed; Same = $same.Count
+            PrevCounts = $prevRun.Json.counts }
+        Emit 'delta' ((G "[*] Vergleich mit dem Scan vom {0}: {1} erledigt, {2} neu, {3} geändert, {4} unverändert." "    Comparison with the scan of {0}: {1} resolved, {2} new, {3} changed, {4} unchanged.") -f $prevRun.Date.ToString('yyyy-MM-dd HH:mm'), $resolved.Count, $new.Count, $changed.Count, $same.Count)
+    }
+} catch { $script:Delta = $null }
+
 $areas = @($sorted | Where-Object { $_.Severity -in 'Kritisch', 'Hoch' } | Group-Object Area | Sort-Object Count -Descending | Select-Object -First 2 | ForEach-Object { $_.Name })
 $leadDe = "Befunde auf $($HostName): $cK kritisch, $cH hoch, $cM mittel, $cI Hinweis."
 $leadEn = "Findings on $($HostName): $cK critical, $cH high, $cM medium, $cI info."
@@ -4270,6 +4670,29 @@ if ($top.Count -eq 0) { $top = @($sorted | Where-Object { $_.Severity -eq 'Mitte
 $execHtml = New-Object System.Text.StringBuilder
 [void]$execHtml.Append("<section class='exec' id='exec'><div class='exec-head'><div class='exec-title'>$(B 'Management-Übersicht' 'Management summary')</div><div class='rag $ragCls'><span class='dot'></span>$(V $ragTxt)</div></div>")
 [void]$execHtml.Append("<p class='exec-lead'>$(B $leadDe $leadEn)</p>")
+if ($script:Delta) {
+    $d = $script:Delta; $sevDe = @{ 'critical' = 'Kritisch'; 'high' = 'Hoch'; 'medium' = 'Mittel'; 'info' = 'Hinweis' }
+    $sevEnN = @{ 'critical' = 'Critical'; 'high' = 'High'; 'medium' = 'Medium'; 'info' = 'Info' }
+    $rank = @{ 'critical' = 4; 'high' = 3; 'medium' = 2; 'info' = 1 }
+    $since = $d.Since.ToString('dd.MM.yyyy HH:mm'); $sinceEn = $d.Since.ToString('yyyy-MM-dd HH:mm')
+    $pc = $d.PrevCounts
+    $cntDe = if ($pc) { " Vorher: $($pc.critical) kritisch, $($pc.high) hoch, $($pc.medium) mittel; jetzt: $cK kritisch, $cH hoch, $cM mittel." } else { '' }
+    $cntEn = if ($pc) { " Before: $($pc.critical) critical, $($pc.high) high, $($pc.medium) medium; now: $cK critical, $cH high, $cM medium." } else { '' }
+    $x = "<div class='delta'><div class='delta-head'>$(B "Seit dem letzten Scan ($since)" "Since the last scan ($sinceEn)")</div>"
+    $x += "<div class='delta-sum'><span class='dl-ok'>$($d.Resolved.Count) $(B 'erledigt' 'resolved')</span><span class='dl-new'>$($d.New.Count) $(B 'neu' 'new')</span><span class='dl-chg'>$($d.Changed.Count) $(B 'geändert' 'changed')</span><span class='muted'>$($d.Same) $(B 'unverändert' 'unchanged')</span></div>"
+    $x += "<p class='muted delta-cnt'>$(B $cntDe.Trim() $cntEn.Trim())</p><ul class='delta-list'>"
+    foreach ($r in $d.Resolved) { $x += "<li><span class='dl-ok'>&#10003;</span> $(Enc $r.Title) <span class='muted'>($(B $sevDe[$r.Sev] $sevEnN[$r.Sev]))</span></li>" }
+    foreach ($n in $d.New) { $x += "<li><span class='dl-new'>+</span> $(V $n.Title) <span class='muted'>($(B $sevDe[$n.Sev] $sevEnN[$n.Sev]))</span></li>" }
+    foreach ($c in $d.Changed) {
+        $arrow = if ($rank[$c.To] -lt $rank[$c.From]) { '&#8600;' } else { '&#8599;' }
+        $x += "<li><span class='dl-chg'>$arrow</span> $(V $c.Title) <span class='muted'>($(B "$($sevDe[$c.From]) → $($sevDe[$c.To])" "$($sevEnN[$c.From]) → $($sevEnN[$c.To])"))</span></li>"
+    }
+    $x += '</ul>'
+    if ($d.AdminMismatch) {
+        $x += "<p class='delta-warn'>$(B $(if ($d.PrevAdmin) { 'Achtung: Der letzte Scan lief mit, dieser ohne Administratorrechte. Befunde, die Adminrechte brauchen (z. B. BitLocker, Secure Boot), können als „erledigt“ erscheinen, obwohl sie nur nicht prüfbar waren.' } else { 'Achtung: Der letzte Scan lief ohne, dieser mit Administratorrechten. Zusätzliche Befunde können als „neu“ erscheinen, obwohl sie vorher nur nicht prüfbar waren.' }) $(if ($d.PrevAdmin) { 'Note: the last scan ran with, this one without administrator rights. Findings that need admin rights (e.g. BitLocker, Secure Boot) may appear as "resolved" although they could only not be checked.' } else { 'Note: the last scan ran without, this one with administrator rights. Additional findings may appear as "new" although they could only not be checked before.' }))</p>"
+    }
+    [void]$execHtml.Append($x + '</div>')
+}
 [void]$execHtml.Append("<div class='sev-grid'><div class='sev sev-crit'><div class='n'>$cK</div><div class='l'>$(B 'Kritisch' 'Critical')</div></div><div class='sev sev-high'><div class='n'>$cH</div><div class='l'>$(B 'Hoch' 'High')</div></div><div class='sev sev-med'><div class='n'>$cM</div><div class='l'>$(B 'Mittel' 'Medium')</div></div><div class='sev sev-info'><div class='n'>$cI</div><div class='l'>$(B 'Hinweis' 'Info')</div></div></div>")
 [void]$execHtml.Append("<h3 class='subhead'>$(V $topHeading)</h3>")
 if ($top.Count -gt 0) {
@@ -4305,8 +4728,11 @@ try {
     [PSCustomObject]@{
         host = $HostName; version = $ScriptVersion; lang = $script:Lang; date = (Get-Date).ToString('yyyy-MM-dd HH:mm'); rating = (LT $ragTxt); admin = [bool]("$AdminState" -match '^ja')
         counts = [ordered]@{ critical = $cK; high = $cH; medium = $cM; info = $cI }
-        findings = @($sorted | ForEach-Object { [ordered]@{ severity_key = $sevKey[$_.Severity]; severity = (& $tr $_.Severity $script:SevEn); area = (& $tr $_.Area $script:AreaEn); title = (LT $_.Title); detail = (LT $_.Detail); effort = (& $tr $_.Effort $script:EffortEn) } })
+        findings = @($sorted | ForEach-Object { [ordered]@{ key = "$($_.Area)|$(LT2 $_.Title 'de')"; severity_key = $sevKey[$_.Severity]; severity = (& $tr $_.Severity $script:SevEn); area = (& $tr $_.Area $script:AreaEn); title = (LT $_.Title); detail = (LT $_.Detail); effort = (& $tr $_.Effort $script:EffortEn) } })
         positives = @($good | ForEach-Object { LT $_ }); notes = @($notes | ForEach-Object { LT $_ })
+        delta = $(if ($script:Delta) { [ordered]@{ since = $script:Delta.Since.ToString('yyyy-MM-dd HH:mm'); admin_mismatch = $script:Delta.AdminMismatch
+                    resolved = @($script:Delta.Resolved | ForEach-Object { $_.Title }); new = @($script:Delta.New | ForEach-Object { LT $_.Title })
+                    changed = @($script:Delta.Changed | ForEach-Object { [ordered]@{ title = (LT $_.Title); from = $_.From; to = $_.To } }); unchanged = $script:Delta.Same } } else { $null })
     } | ConvertTo-Json -Depth 5 | Out-File (Join-Path $HostDir "$HostName$ScanStamp.summary.json") -Encoding UTF8
 } catch {}
 # <<< EXEC-SUMMARY END
@@ -4418,6 +4844,100 @@ td.due-caution{color:var(--amber)}
 .newbanner{background:rgba(88,166,255,.1);border:1px solid var(--blue);color:var(--blue);padding:12px 16px;border-radius:8px;margin-bottom:14px;font-size:13px}
 .dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--amber);vertical-align:middle}
 .ok-banner{background:rgba(63,185,80,.1);border:1px solid var(--green);color:var(--green);padding:16px;border-radius:8px}
+.bsidesc{margin-top:8px;padding-top:6px;border-top:1px dashed var(--border)}
+.bsilbl{font-size:11px;font-weight:600;color:var(--blue);text-transform:uppercase;letter-spacing:.04em;margin-bottom:2px}
+.bsiitem{margin:2px 0 4px;font-size:13px}
+.bsiitem>a{color:var(--text);text-decoration:none}
+.bsiitem>a:hover{text-decoration:underline}
+.bsi{margin-top:4px;display:flex;flex-wrap:wrap;gap:4px}
+.bsitag{font-family:var(--mono);font-size:11px;padding:1px 6px;border-radius:4px;border:1px solid var(--border);text-decoration:none;white-space:nowrap}
+.bsitag:hover{text-decoration:underline}
+.bsi-crit{color:var(--red);border-color:var(--red)}
+.bsi-high{color:var(--red)}
+.bsi-med{color:var(--amber)}
+.bsi-low{color:var(--muted)}
+.bsimore{font-size:11px}
+.pill.bsipill{background:var(--bg);color:var(--blue);border:1px solid var(--blue)}
+.hfilters{position:sticky;top:0;z-index:5;display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:10px 0;background:var(--bg);border-bottom:1px solid var(--border);margin:6px 0 16px}
+.hfilters .hsp{flex:1}
+.hf{font:inherit;font-size:13px;padding:5px 12px;border-radius:999px;border:1px solid var(--border);background:var(--surface);color:var(--text);cursor:pointer}
+.hf.on{border-color:var(--blue);color:var(--blue);background:rgba(88,166,255,.1)}
+.hidden{display:none !important}
+.hcard,.hgrp,.hit{display:block}
+.hcard>summary,.hgrp>summary,.hit>summary,.full>summary{list-style:none;cursor:pointer}
+.hcard>summary::-webkit-details-marker,.hgrp>summary::-webkit-details-marker,.hit>summary::-webkit-details-marker,.full>summary::-webkit-details-marker{display:none}
+.chev{display:inline-block;color:var(--muted);transition:transform .15s;font-size:16px;width:14px;text-align:center}
+details[open]>summary .chev{transform:rotate(90deg)}
+.hcard{background:var(--surface);border:1px solid var(--border);border-left:4px solid var(--border);border-radius:10px;margin-bottom:16px;overflow:hidden}
+.hcard.st-aff{border-left-color:var(--red)}.hcard.st-unc{border-left-color:var(--amber)}.hcard.st-ok{border-left-color:var(--green)}
+.hch{display:flex;align-items:center;gap:12px;padding:13px 18px;background:var(--surface2)}
+.hct{flex:1;display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;min-width:0}
+.hcn{font-size:16.5px;font-weight:650}.hcv{font-size:12.5px;color:var(--muted)}.hcs{font-size:12px}
+.hcp{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.pill2{font-size:12px;font-weight:600;padding:2px 10px;border-radius:999px;border:1px solid var(--border);white-space:nowrap}
+.p-aff{color:var(--red);border-color:var(--red)}.p-over{color:var(--red);background:rgba(255,92,92,.12);border-color:var(--red)}
+.p-ransom{color:var(--amber);border-color:var(--amber)}.p-bsi{color:var(--blue);border-color:var(--blue)}
+.p-ok{color:var(--green);border-color:var(--green)}.p-new{color:var(--blue);background:rgba(88,166,255,.12);border-color:var(--blue)}
+.hcb{padding:2px 18px 12px}
+.hdo{display:flex;gap:24px;align-items:flex-start;padding:14px 0 16px;border-bottom:1px solid var(--border)}
+.hdo-l{flex:1;min-width:0}.hdo-l p{margin:6px 0 0;max-width:75ch}
+.dh{font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin-bottom:6px}
+.cmd{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.cmd .fixcmd{font-size:13px;padding:5px 10px}
+.hdo-r{display:flex;gap:18px}
+.cnt{text-align:center;font-size:12px;color:var(--muted);min-width:70px}.cnt b{display:block;font-size:24px;line-height:1.2}.cnt.zero{opacity:.35}
+.t-aff{color:var(--red)}.t-unc{color:var(--amber)}.t-ok{color:var(--green)}
+.small{font-size:12.5px}
+.hthead,.hr{display:grid;grid-template-columns:150px minmax(0,1fr) 150px 150px 190px 16px;gap:12px;align-items:center}
+.hthead{font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);padding:12px 8px 6px}
+.hthead .r{text-align:right}
+.hgh{display:flex;align-items:center;gap:10px;padding:10px 8px;border-top:1px solid var(--border)}
+.hgt{font-weight:650}.hgn{display:inline-block;min-width:24px;text-align:center;font-size:12px;padding:0 7px;border-radius:999px;background:var(--surface2);border:1px solid var(--border);margin-left:4px}
+.g-aff .hgt{color:var(--red)}.g-unc .hgt{color:var(--amber)}.g-ok .hgt{color:var(--green)}
+.hit{border-top:1px solid rgba(48,54,61,.55)}
+.hr{padding:9px 8px;border-radius:6px}.hr:hover,.hit[open]>.hr{background:var(--surface2)}
+.c-cve{font-size:13px;color:var(--blue)}
+.c-name{min-width:0;display:flex;flex-direction:column;line-height:1.35}
+.c-name .nm{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.c-prod{font-size:11.5px}
+.vb{font-size:12px;font-weight:600;padding:2px 9px;border-radius:5px;white-space:nowrap}
+.v-aff{background:rgba(255,92,92,.15);color:var(--red)}.v-unc{background:rgba(240,160,32,.14);color:var(--amber)}.v-ok{background:rgba(63,185,80,.12);color:var(--green)}
+.due{font-size:12.5px;font-family:var(--mono)}.due.over{color:var(--red);font-weight:600}.due.over.unc{color:var(--amber)}.due.soon{color:var(--amber)}
+.c-tags{display:flex;gap:5px;justify-content:flex-end;flex-wrap:wrap}
+.cv{font-family:var(--mono);font-size:11.5px;font-weight:700;padding:1px 6px;border-radius:4px}
+.k-crit{background:rgba(255,92,92,.22);color:var(--red)}.k-high{background:rgba(255,92,92,.14);color:var(--red)}.k-med{background:rgba(240,160,32,.16);color:var(--amber)}.k-low{background:var(--surface2);color:var(--muted)}
+.tag{font-size:11px;padding:1px 7px;border-radius:4px;border:1px solid var(--border);white-space:nowrap}
+.tag.ransom{color:var(--amber);border-color:var(--amber)}.tag.neu{color:var(--blue);border-color:var(--blue)}
+.tag.bsit{color:var(--blue);border-color:rgba(88,166,255,.5)}
+.tag.r-kritisch{color:var(--red);background:rgba(255,92,92,.12);border-color:rgba(255,92,92,.7);font-weight:600}.tag.r-hoch{color:#e88a8a;border-color:rgba(255,92,92,.35)}.tag.r-mittel{color:var(--amber);border-color:rgba(240,160,32,.45)}.tag.r-niedrig{color:var(--muted)}
+.det{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 28px;padding:6px 14px 14px 30px;background:var(--surface2);border-radius:0 0 6px 6px;margin-bottom:6px}
+.dsec{padding-top:8px}.dsec p{margin:0 0 6px;max-width:75ch}
+.hkv{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;margin:0;font-size:13px}.hkv dt{color:var(--muted)}.hkv dd{margin:0;display:flex;flex-wrap:wrap;gap:4px;align-items:center}
+.why{font-size:12.5px;color:var(--muted);margin-top:6px}
+.src{font-size:11.5px;color:var(--muted)}
+.full summary{font-size:12.5px;color:var(--blue)}.full p{font-size:13px;color:var(--muted);margin-top:6px}
+.bsi-it{margin:4px 0 10px}.bsi-it a{color:var(--text);font-weight:550}.bsi-it.other a{color:var(--muted);font-weight:400}
+.bsi-id{font-family:var(--mono);font-size:12px;color:var(--blue);margin-right:4px}
+.sum{font-size:13px;color:var(--muted);margin-top:3px}
+.dlinks{grid-column:1/-1;font-size:12.5px;padding-top:6px;border-top:1px dashed var(--border);margin-top:4px}
+@media(max-width:820px){.hthead{display:none}.hr{grid-template-columns:1fr auto;gap:4px 10px}.c-name{grid-column:1/-1}.c-tags{justify-content:flex-start}.det{grid-template-columns:1fr;padding-left:14px}.hdo{flex-direction:column}}
+@media print{.hfilters,.chev{display:none}.hit>.det{display:none}.hcard{break-inside:auto}.hr{break-inside:avoid}.hthead{display:grid}.hthead,.hr{grid-template-columns:118px minmax(0,1fr) 92px 112px 120px;gap:8px;font-size:11px}.c-name{grid-column:auto}.c-tags{justify-content:flex-end}.hr{padding:4px 4px}.c-name .nm{-webkit-line-clamp:3}.hdo{flex-direction:row}}
+.hcard details,.hcard summary{margin:0}
+.hgrp,.hit,.full{background:none;border:0;border-radius:0;margin:0}
+.hit{border-top:1px solid rgba(48,54,61,.55)}
+.hcard summary{font-weight:400;user-select:auto}
+.hgh{font-weight:400}.hr{font-weight:400}
+.full>summary{padding:0;font-weight:500}
+.hcard a{color:var(--blue);text-decoration:none}.hcard a:hover{text-decoration:underline}
+.hcard .bsi-it a{color:var(--text)}.hcard .bsi-it.other a{color:var(--muted)}
+.hch{padding:13px 18px}
+.fixbox{margin:10px 16px;padding:10px 12px;background:rgba(88,166,255,.07);border:1px solid var(--border);border-left:3px solid var(--blue);border-radius:6px;font-size:13px;display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.fixbox.fixall{margin:0 0 14px}
+.fixlbl{font-weight:600;color:var(--blue)}
+.fixcmd{font-family:var(--mono);font-size:12.5px;background:var(--bg);border:1px solid var(--border);border-radius:4px;padding:3px 8px;word-break:break-all;user-select:all}
+.copybtn{font:inherit;font-size:12px;padding:3px 10px;border-radius:4px;border:1px solid var(--blue);background:transparent;color:var(--blue);cursor:pointer}
+.copybtn:hover{background:rgba(88,166,255,.15)}
+.fixhint{flex-basis:100%;font-size:12px}
 .nvdwarn{background:rgba(240,160,32,.1);border:1px solid var(--amber);color:var(--amber);padding:12px 16px;border-radius:8px;margin-bottom:14px;font-size:13px}
 details{background:var(--surface);border:1px solid var(--border);border-radius:8px;margin-bottom:8px}
 summary{cursor:pointer;padding:12px 16px;font-weight:600;user-select:none}
@@ -4447,6 +4967,14 @@ h3.subhead{font-size:12px;margin:22px 0 10px;color:var(--muted);font-weight:600;
 .rag-amber .dot{background:var(--amber)}
 .rag-green{border-color:var(--green);color:var(--green);background:rgba(63,185,80,.1)}
 .rag-green .dot{background:var(--green)}
+.delta{margin:14px 0;padding:12px 14px;background:var(--surface2);border:1px solid var(--border);border-radius:8px;font-size:13px}
+.delta-head{font-weight:600;margin-bottom:6px}
+.delta-sum{display:flex;flex-wrap:wrap;gap:14px;font-weight:600}
+.delta-cnt{margin:6px 0 4px;font-size:12px}
+.delta-list{margin:4px 0 0;padding-left:18px}
+.delta-list li{margin:2px 0;list-style:none;text-indent:-14px}
+.dl-ok{color:var(--green)}.dl-new{color:var(--red)}.dl-chg{color:var(--amber)}
+.delta-warn{color:var(--amber);font-size:12px;margin:8px 0 0}
 .exec-lead{font-size:15px;line-height:1.5;margin:14px 0 4px}
 .sev-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:14px 0 4px}
 .sev{border:1px solid var(--border);border-radius:8px;padding:12px 14px;background:var(--bg)}
