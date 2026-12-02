@@ -1,6 +1,6 @@
 ﻿<#
 ================================================================================
-  CVEwatch - Asset Scan + KEV Matcher  (Version 4.2)
+  CVEwatch - Asset Scan + KEV Matcher  (Version 4.2.1)
   ------------------------------------------------------------------------------
   ENGLISH SUMMARY
     Local, agentless vulnerability triage for a single Windows device:
@@ -85,6 +85,10 @@
   Für Rollouts: -AllowNonAdmin = still weiterlaufen, -RequireAdmin = sofort Exit-Code 5.
   Als SYSTEM (Intune/SCCM): Ablage unter %ProgramData%\CVEwatch\assets, -NoOpen setzen. Aus einer
   32-Bit-PowerShell startet sich das Skript selbst in der 64-Bit-PowerShell neu (sonst fehlen 64-Bit-Programme).
+
+  Änderungen 4.2.1:
+    - Fix: BSI-Tag und BSI-Details fehlten unter Windows PowerShell 5.1 bei CVEs mit genau einer BSI-Warnung 
+           (Array wurde zum Einzelobjekt ausgerollt, .Count war $null).
 
   Änderungen 4.2:
     - Neues Design der Trefferkarten: eine Zeile pro CVE (Name, Ergebnis, CISA-Frist, CVSS, BSI), Details per Klick;
@@ -3912,7 +3916,7 @@ if ($KevSkipped) {
         }
         if ($h.Ransom) { $tags += "<span class='tag ransom'>Ransomware</span>" }
         if ($h.IsNew)  { $tags += "<span class='tag neu'>$(B 'NEU' 'NEW')</span>" }
-        $bs = if ($h.PSObject.Properties['Bsi']) { @($h.Bsi) } else { @() }
+        $bs = @(if ($h.PSObject.Properties['Bsi']) { $h.Bsi })
         if ($bs.Count -gt 0) {
             $tb = @($bs | Where-Object { $_.Relevant }) | Select-Object -First 1; if (-not $tb) { $tb = $bs[0] }
             $tags += "<span class='tag bsit r-$(Enc $tb.Risk)' title='$(Enc $tb.Title)'>BSI $(Get-RiskLbl $tb.Risk)</span>"
