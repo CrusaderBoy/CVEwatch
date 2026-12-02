@@ -14,7 +14,11 @@ The result is a prioritized HTML report focused on vulnerabilities that are acti
 
 ✅ NVD version validation (programs and Windows build)
 
-✅ HTML report in English and German
+✅ Ready-to-run fix commands (winget)
+
+✅ Optional: BSI CERT-Bund advisories and German texts
+
+✅ HTML report in English and German, with comparison to the previous scan
 
 ✅ No telemetry
 
@@ -44,7 +48,7 @@ That is all you need at the beginning. Everything else is fine-tuning.
 |------|---------|
 | **Deutsch / English** (top) | Switches the window and the console output of the scan. The window is rebuilt in the other language (not possible while a scan is running). |
 | **Help / Guide** (top) | Built-in guide with table of contents and search (Ctrl+F, F3). |
-| **Process** | The eight scan stages with live progress. |
+| **Process** | The twelve scan stages with live progress. Stages that do not run with the selected options are shown in grey with "(off)". |
 | **Options** | What is scanned and how (see below). |
 | **Outbound connections** | Optional tests that contact third parties – all off by default. |
 | **Log** | Live messages of the scan. |
@@ -60,13 +64,17 @@ The scan runs as a separate process, so the window stays responsive.
 1. System & hardware
 2. Security posture
 3. Network
-4. Software inventory
-5. Load KEV catalog
-6. KEV matching
-7. Version check (NVD)
-8. Create HTML report
+4. Outbound tests (only if enabled: public IP, latency, speed test)
+5. Software inventory
+6. Load KEV catalog
+7. BSI advisories & German texts (only if enabled)
+8. KEV matching
+9. Version check (NVD)
+10. Assessment incl. Windows build
+11. Create HTML report
+12. Comparison with the last scan of this device
 
-Progress is displayed live in the GUI, including an estimate of the remaining time during the NVD check.
+Stages that do not run with the selected options are shown in grey with "(off)". Progress is displayed live in the GUI, including an estimate of the remaining time during the NVD check.
 
 </details>
 
@@ -97,6 +105,14 @@ Command line: `-NoVersionCheck`
 Compares your exact Windows build with the KEV entries for Windows itself and shows which vulnerabilities your build still has and from which build they are fixed. Requires the NVD version check. Costs additional NVD requests; the first run without API key takes longer.
 
 Command line: `-NoOsCheck` (additionally `-OsAllYears` checks entries older than your Windows release)
+
+### + BSI advisories + German texts (default: off)
+
+Shows the matching advisories of the German BSI CERT-Bund (title, risk rating, summary, link to the official WID portal) for every KEV hit, and the CISA texts in German (machine translation by LUMO; the English original stays authoritative and appears on hover). Requires KEV matching.
+
+Why it runs via cvewatch.de: the BSI offers no "CVE → advisory" index. Without preparation the scanner would have to download thousands of documents or ask the BSI per CVE, which would reveal your software. cvewatch.de prepares the official data once and delivers the same file to every device. No device data is transmitted; cvewatch.de sees your IP address – which is why the option is off by default.
+
+Command line: `-Bsi` (own source in the same format: `-BsiUrl <address>`)
 
 ### NVD API key (optional)
 
@@ -144,7 +160,7 @@ Command line: `-NvdMaxCves <number>` or `-NoNvdLimit`
 <details>
 <summary><b>Administrator Rights</b></summary>
 
-Without administrator rights the scan still runs, but BitLocker status, Defender exclusions, SSD health values and parts of the driver and service data are missing.
+Without administrator rights the scan still runs, but Secure Boot, BitLocker status, Defender exclusions, SSD health values and parts of the driver and service data are missing. The report then says so explicitly and marks the traffic light as *incomplete*.
 
 - **GUI:** before the scan, a dialog offers *Yes* = restart as administrator, *No* = scan anyway, *Cancel* = back.
 - **Console:** in an interactive session it waits 10 seconds (key **N** = cancel, Enter = start now) and then starts on its own – it never blocks.
@@ -198,8 +214,8 @@ Including:
 
 ### Structure
 
-1. **Management summary** – traffic light, findings by severity, top actions with effort, what is fine, and the **scope of this scan** (what could not be checked and why).
-2. **Actively exploited vulnerabilities** – one card per product, collapsed by default.
+1. **Management summary** – traffic light, findings by severity, top actions with effort, what is fine, **what changed since the previous scan**, and the **scope of this scan** (what could not be checked and why).
+2. **Actively exploited vulnerabilities** – one card per product. Cards with affected hits are open; cards with only patched hits stay closed and say "Nothing to do".
 3. System & hardware, storage, network, security posture, Defender, listening ports.
 4. Full inventory with search and source filter (works offline in the browser).
 
@@ -208,13 +224,25 @@ Including:
 - **Deutsch / English** – switches the whole report, including mouse-over explanations
 - Print management summary / print full report (choose "Save as PDF" in the print dialog; the language currently shown is printed)
 - Expand / collapse all
+- Filter bar above the hits (stays visible while scrolling): all, affected only, overdue only, ransomware
+
+### Each product card
+
+- **Head:** product, installed version, pills (affected, overdue incl. how many of them are unclear, ransomware, highest BSI rating)
+- **What to do:** winget command with copy button, or the right update path (Office, Edge, Chrome, Windows), plus CISA's requirement summarised in one line
+- **Counters:** affected · unclear · probably patched
+- **Groups:** *Affected* and *Unclear* open, *Probably patched* collapsed (kept for documentation)
 
 ### Each CVE row shows
 
-- **CVE** – link to the NVD, CVSS severity, orange dot = known ransomware use
-- **Match & version** – confidence (*High* = product and vendor match, *Medium* = product name only), installed version, vulnerable ranges according to the NVD (the range containing your version is red), fixed version, verdict with reason
-- **CISA due date** – red = overdue, orange = due within 14 days
-- **Vulnerability** – name, CISA description (English, long texts expandable) and required action
+- **CVE** · **name** (official KEV name) · **result** · **CISA due date** (red = overdue, amber = overdue but unclear or due soon) · **CVSS** · **BSI rating** · ransomware / NEW tags
+
+**Click the row** for the details:
+
+- **Version check** – installed version, vulnerable ranges according to the NVD (the range containing your version is red), fixed version, match confidence (*High* = product and vendor, *Medium* = product name only) and the reason for the verdict
+- **Description** – CISA text (in German with `-Bsi`, original on hover); the CISA action in full only where it differs from the card summary
+- **BSI CERT-Bund** – advisories with title, rating and summary; advisories about other products that contain the same vulnerability are listed last and greyed out
+- Links to NVD and CISA KEV
 
 ### Verdicts
 
@@ -224,17 +252,16 @@ Including:
 | **Probably patched** | Your version is outside all listed vulnerable ranges |
 | **Unclear** | No reliable statement possible – the reason is shown |
 
-Hits rated "Probably patched" are collapsed per product (toggle row in the table, visible when printing).
+Hits rated "Probably patched" are collapsed per product. When printing, cards and groups open automatically; the details stay closed so the printout remains compact.
 
 ### Prioritization
 
-Findings are sorted by:
+Within each group, findings are sorted by:
 
 1. Ransomware association
-2. CISA remediation deadline (overdue first)
-3. Version validation result
+2. CISA remediation deadline (overdue first, longest overdue at the top)
+3. CVSS score
 4. Match confidence
-5. CVSS score
 
 Deliberately without EPSS: for KEV entries, exploitation is already confirmed.
 
@@ -316,6 +343,7 @@ Only CVE identifiers are requested.
 - www.google.de
 - www.devicentra.de
 - crusadersoft.com (10 MB speed test)
+- cvewatch.de (only with "BSI advisories + German texts" / `-Bsi`)
 
 The report lists exactly which connections were made during that run.
 
